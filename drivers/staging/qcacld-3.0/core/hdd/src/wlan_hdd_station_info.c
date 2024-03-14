@@ -1304,7 +1304,7 @@ static int hdd_get_connected_station_info(struct hdd_context *hdd_ctx,
 						  nl_buf_len);
 	if (!skb) {
 		hdd_err("cfg80211_vendor_cmd_alloc_reply_skb failed");
-		goto fail;
+		return -ENOMEM;
 	}
 
 	hdd_info("stainfo");
