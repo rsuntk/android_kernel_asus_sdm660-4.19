@@ -1050,6 +1050,8 @@ struct rq {
 
 	unsigned long		cpu_capacity;
 
+	unsigned long		fits_capacity_threshold;
+
 	struct callback_head	*balance_callback;
 
 	unsigned char		nohz_idle_balance;
