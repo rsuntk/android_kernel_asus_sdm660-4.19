@@ -537,6 +537,13 @@ static void can_rx_delete_receiver(struct rcu_head *rp)
  *
  * Description:
  *  Removes subscription entry depending on given (subscription) values.
+ *  The receive lists of a CAN device travel with the device when it is
+ *  moved to another network namespace, so the subscription is found in the
+ *  current namespace of the device. The caller has to ensure that @dev
+ *  stays valid, e.g. by holding a reference to @dev. @net should be the
+ *  namespace that has been used for can_rx_register(). It selects the
+ *  'all' CAN device lists for @dev == NULL and is used for the receive
+ *  list statistics only, which become imprecise for a moved device.
  */
 void can_rx_unregister(struct net *net, struct net_device *dev, canid_t can_id,
 		       canid_t mask, void (*func)(struct sk_buff *, void *),
@@ -544,14 +551,16 @@ void can_rx_unregister(struct net *net, struct net_device *dev, canid_t can_id,
 {
 	struct receiver *r = NULL;
 	struct hlist_head *rl;
-	struct s_pstats *can_pstats = net->can.can_pstats;
+	struct s_pstats *can_pstats;
 	struct can_dev_rcv_lists *d;
 
 	if (dev && dev->type != ARPHRD_CAN)
 		return;
 
-	if (dev && !net_eq(net, dev_net(dev)))
-		return;
+	if (dev)
+		net = dev_net(dev);
+
+	can_pstats = net->can.can_pstats;
 
 	spin_lock(&net->can.can_rcvlists_lock);
 
@@ -842,6 +851,7 @@ static int can_notifier(struct notifier_block *nb, unsigned long msg,
 			void *ptr)
 {
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct net *net = dev_net(dev);
 	struct can_dev_rcv_lists *d;
 
 	if (dev->type != ARPHRD_CAN)
@@ -861,7 +871,7 @@ static int can_notifier(struct notifier_block *nb, unsigned long msg,
 		break;
 
 	case NETDEV_UNREGISTER:
-		spin_lock(&dev_net(dev)->can.can_rcvlists_lock);
+		spin_lock(&net->can.can_rcvlists_lock);
 
 		d = dev->ml_priv;
 		if (d) {
@@ -875,7 +885,7 @@ static int can_notifier(struct notifier_block *nb, unsigned long msg,
 			pr_err("can: notifier: receive list not found for dev "
 			       "%s\n", dev->name);
 
-		spin_unlock(&dev_net(dev)->can.can_rcvlists_lock);
+		spin_unlock(&net->can.can_rcvlists_lock);
 
 		break;
 	}
