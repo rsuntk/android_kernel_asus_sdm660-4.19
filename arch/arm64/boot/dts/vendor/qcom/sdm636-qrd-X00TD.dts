@@ -15,10 +15,19 @@
 #include "sdm636-qrd.dtsi"
 #include "sdm660-internal-codec.dtsi"
 
-#include "X00TD/sdm636-overlay.dtsi"
-#include "X00TD/sdm636-qrd-overlay.dtsi"
-#include "X00TD/sdm660-internal-codec-overlay.dtsi"
-#include "X00TD/sdm660-external-codec-overlay.dtsi"
+#include "asus/X00TD/base-overlay.dtsi"
+#include "asus/X00TD/msm-pm660-overlay.dtsi"
+#include "asus/X00TD/msm-pm660l-overlay.dtsi"
+#include "asus/asus-common-overlay.dtsi"
+#include "asus/X00TD/msm-audio-overlay.dtsi"
+#include "asus/X00TD/audio-overlay.dtsi"
+#include "asus/X00TD/lpi-overlay.dtsi"
+#include "asus/X00TD/dsi-panel-nt36672-1080p-video-txd.dtsi"
+#include "asus/X00TD/dsi-panel-nt36672-1080p-video.dtsi"
+#include "asus/X00TD/dsi-panel-td4310-1080p-video-txd.dtsi"
+#include "asus/X00TD/qrd-overlay.dtsi"
+#include "asus/X00TD/internal-codec-overlay.dtsi"
+#include "asus/sdm660-external-codec-overlay.dtsi"
 
 / {
 	model = "Qualcomm Technologies, Inc. SDM 636 PM660 + PM660L QRD";

@@ -11,8 +11,8 @@
  */
 
 #include "sdm630-qrd-overlay.dtsi"
-#include "msm-pm660a-overlay.dtsi"
-#include "sdm660-pinctrl-overlay.dtsi"
+#include "../msm-pm660a-overlay.dtsi"
+#include "pinctrl-overlay.dtsi"
 #include "sdm630-camera-sensor-qrd-overlay.dtsi"
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 

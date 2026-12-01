@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include "sdm660-wcd-overlay.dtsi"
+#include "wcd-overlay.dtsi"
 
 &soc {
 	tert_mi2s_gpios: tert_mi2s_pinctrl {

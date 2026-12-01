@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include "msm-pm660a-overlay.dtsi"
-#include "sdm660-pinctrl-overlay.dtsi"
-#include "sdm660-camera-sensor-qrd-overlay.dtsi"
+#include "../msm-pm660a-overlay.dtsi"
+#include "pinctrl-overlay.dtsi"
+#include "camera-sensor-qrd-overlay.dtsi"
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 
 &sdhc_1 {
@@ -43,7 +43,7 @@
 &qrd_batterydata {
 	/delete-node/ qcom,qrd_msm8998_skuk_3000mah;
 
-	#include "fg-gen3-batterydata-3292665_Huaqin_QL1650cos_5000mAh.dtsi"
+	#include "../fg-gen3-batterydata-3292665_Huaqin_QL1650cos_5000mAh.dtsi"
 };
 
 &i2c_4{
