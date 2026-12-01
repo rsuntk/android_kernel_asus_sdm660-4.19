@@ -715,7 +715,7 @@ void Boot_Update_Firmware(struct work_struct *work)
 
 #ifdef CONFIG_MACH_ASUS_X00TD
 	if (nvt_tp_check == 0)
-		sprintf(firmware_name, "novatek_ts_fw_dj.bin")
+		sprintf(firmware_name, "novatek_ts_fw_dj.bin");
 	else
 		sprintf(firmware_name, "novatek_ts_fw_txd.bin");
 #else

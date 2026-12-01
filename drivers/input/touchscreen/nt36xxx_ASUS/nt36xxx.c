@@ -743,6 +743,9 @@ static inline int8_t nvt_ts_check_chip_ver_trim(void)
 	}
 
 out:
+	if (ret)
+		pr_err("[NVT-ts] unknown touch IC id: %02X %02X %02X %02X %02X %02X\n",
+		       buf[1], buf[2], buf[3], buf[4], buf[5], buf[6]);
 	return ret;
 }
 
