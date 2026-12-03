@@ -365,7 +365,11 @@ HOST_LFS_CFLAGS := $(shell getconf LFS_CFLAGS 2>/dev/null)
 HOST_LFS_LDFLAGS := $(shell getconf LFS_LDFLAGS 2>/dev/null)
 HOST_LFS_LIBS := $(shell getconf LFS_LIBS 2>/dev/null)
 
+ifeq ($(KBUILD_CCACHE),1)
 CCACHE := $(shell which ccache)
+else
+CCACHE :=
+endif
 
 ifneq ($(LLVM),)
 HOSTCC	= $(CCACHE) clang
