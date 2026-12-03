@@ -616,6 +616,7 @@ static ssize_t tfa98xx_dbgfs_dsp_state_get(struct file *file,
 		str = "Init complete\n";
 		break;
 	default:
+
 		str = "Invalid\n";
 	}
 
@@ -2521,6 +2522,7 @@ static void tfa98xx_dsp_init(struct tfa98xx *tfa98xx)
 		mutex_lock(&tfa98xx_mutex);
 
 		if (tfa98xx_sync_count < tfa98xx_device_count)
+
 			tfa98xx_sync_count++;
 
 		do_sync = (tfa98xx_sync_count >= tfa98xx_device_count);
@@ -2874,69 +2876,60 @@ static int tfa98xx_mute(struct snd_soc_dai *dai, int mute, int stream)
 	struct snd_soc_codec *codec = dai->codec;
 	struct tfa98xx *tfa98xx = snd_soc_codec_get_drvdata(codec);
 #endif
-	dev_dbg(&tfa98xx->i2c->dev, "%s: state: %d\n", __func__, mute);
+	int ready = 0;
+
+	dev_dbg(&tfa98xx->i2c->dev, "%s: state: %d, stream: %d\n",
+		__func__, mute, stream);
 
 	if (no_start) {
-		pr_debug(
-			"no_start parameter set no tfa_dev_start or tfa_dev_stop, returning\n");
+		pr_debug("no_start parameter set, skipping mute control\n");
 		return 0;
 	}
 
+	if (tfa98xx->dsp_fw_state != TFA98XX_DSP_FW_OK) {
+		pr_debug("DSP container not loaded yet, ignoring mute\n");
+		return 0;
+	}
+
+	mutex_lock(&tfa98xx->dsp_lock);
+
 	if (mute) {
-		/* stop DSP only when both playback and capture streams
-		 * are deactivated
-		 */
 		if (stream == SNDRV_PCM_STREAM_PLAYBACK)
 			tfa98xx->pstream = 0;
 		else
 			tfa98xx->cstream = 0;
-		if (tfa98xx->pstream != 0 || tfa98xx->cstream != 0)
-			return 0;
 
-		mutex_lock(&tfa98xx_mutex);
-		tfa98xx_sync_count = 0;
-		mutex_unlock(&tfa98xx_mutex);
-
-		cancel_delayed_work_sync(&tfa98xx->monitor_work);
-
-		cancel_delayed_work_sync(&tfa98xx->init_work);
-		if (tfa98xx->dsp_fw_state != TFA98XX_DSP_FW_OK)
-			return 0;
-		mutex_lock(&tfa98xx->dsp_lock);
-		tfa_dev_stop(tfa98xx->tfa);
-		tfa98xx->dsp_init = TFA98XX_DSP_INIT_STOPPED;
-		mutex_unlock(&tfa98xx->dsp_lock);
-		if (tfa98xx->flags & TFA98XX_FLAG_ADAPT_NOISE_MODE)
-			cancel_delayed_work_sync(&tfa98xx->nmodeupdate_work);
+		/* Soft-mute only; keep the chip running to retain RDC calibration */
+		tfa_dev_set_state(tfa98xx->tfa, TFA_STATE_MUTE, 0);
 	} else {
 		if (stream == SNDRV_PCM_STREAM_PLAYBACK) {
 			tfa98xx->pstream = 1;
-
 #ifdef CONFIG_MACH_ASUS_SDM660
-			/* Start DSP */
-			if ((tfa98xx->flags & TFA98XX_FLAG_CHIP_SELECTED) &&
-			    (tfa98xx->dsp_init != TFA98XX_DSP_INIT_PENDING))
-				queue_delayed_work(system_power_efficient_wq,
-						   &tfa98xx->init_work, 0);
-
 			tfa98xx_adsp_send_calib_values(tfa98xx);
 #endif
 		} else {
 			tfa98xx->cstream = 1;
 		}
 
-#ifndef CONFIG_MACH_ASUS_SDM660
-		/* Start DSP */
-		if (tfa98xx->dsp_init != TFA98XX_DSP_INIT_PENDING)
-			queue_delayed_work(tfa98xx->tfa98xx_wq,
-					   &tfa98xx->init_work, 0);
-#endif
+		/* Is the chip up and is there an I2S clock? */
+		tfa98xx_dsp_system_stable(tfa98xx->tfa, &ready);
+
+		if (!ready) {
+			/* Chip is cold / was reset: run the full init */
+			if (tfa98xx->dsp_init != TFA98XX_DSP_INIT_PENDING)
+				queue_delayed_work(tfa98xx->tfa98xx_wq,
+						   &tfa98xx->init_work, 0);
+		} else {
+			/* Chip is warm: just unmute */
+			tfa_dev_set_state(tfa98xx->tfa, TFA_STATE_UNMUTE, 0);
+		}
 
 		if (tfa98xx->flags & TFA98XX_FLAG_ADAPT_NOISE_MODE)
 			queue_delayed_work(tfa98xx->tfa98xx_wq,
 					   &tfa98xx->nmodeupdate_work, 0);
 	}
 
+	mutex_unlock(&tfa98xx->dsp_lock);
 	return 0;
 }
 
