@@ -102,6 +102,10 @@ char *health_type[] = {
 };
 static void asus_smblib_rerun_aicl(struct smb_charger *chg)
 {
+	/* AICL is kept disabled while a forced current is configured */
+	if (forced_current)
+		return;
+
 	smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,                          //reg=1380   bit2=0     USBIN_AICL_EN=disable
 			USBIN_AICL_EN_BIT, 0);
 	/* Add a delay so that AICL successfully clears */
@@ -143,6 +147,17 @@ static int smblib_force_icl_current(struct smb_charger *chg, int icl_ua)
 	rc = smblib_icl_override(chg, true);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't set ICL override rc=%d\n", rc);
+		goto enable_icl_changed_interrupt;
+	}
+
+	/*
+	 * Disable AICL so the hardware cannot silently lower the forced
+	 * input current when VBUS sags. The forced limit is the hard limit.
+	 */
+	rc = smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,
+			USBIN_AICL_EN_BIT, 0);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't disable AICL rc=%d\n", rc);
 		goto enable_icl_changed_interrupt;
 	}
 
@@ -5628,7 +5643,8 @@ irqreturn_t smblib_handle_switcher_power_ok(int irq, void *data)
 	if (stat & USE_DCIN_BIT)
 		return IRQ_HANDLED;
 
-	if (is_storming(&irq_data->storm_data)) {
+	/* Do not let weak-charger/boost-back protection lower a forced ICL */
+	if (!forced_current && is_storming(&irq_data->storm_data)) {
 		/* This could be a weak charger reduce ICL */
 		if (!is_client_vote_enabled(chg->usb_icl_votable,
 						WEAK_CHARGER_VOTER)) {
