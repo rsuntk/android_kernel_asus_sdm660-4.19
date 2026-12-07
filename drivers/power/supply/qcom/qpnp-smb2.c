@@ -1756,15 +1756,12 @@ static int smb2_init_hw(struct smb2 *chip)
 			chip->dt.no_pd, 0);
 	/*
 	 * AICL configuration:
-	 * start from max so periodic reruns do not drop the input current to
-	 * the minimum and slowly ramp back up. AICL will still step down from
-	 * max if VBUS collapses. AICL rerun enable, AICL ADC disable.
+	 * start from min, AICL rerun enable and AICL ADC disable
 	 */
 	rc = smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,
 			SUSPEND_ON_COLLAPSE_USBIN_BIT
 			| USBIN_AICL_START_AT_MAX_BIT | USBIN_AICL_RERUN_EN_BIT
-			| USBIN_AICL_ADC_EN_BIT,
-			USBIN_AICL_START_AT_MAX_BIT | USBIN_AICL_RERUN_EN_BIT);
+			| USBIN_AICL_ADC_EN_BIT, USBIN_AICL_RERUN_EN_BIT);
 	if (rc < 0) {
 		dev_err(chg->dev, "Couldn't configure AICL rc=%d\n", rc);
 		return rc;
