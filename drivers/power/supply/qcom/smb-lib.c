@@ -3744,7 +3744,6 @@ static void asus_batt_alarm_arm(void)
 	unsigned long batflags;
 	struct timespec new_batAlarm_time;
 	struct timespec mtNow;
-	int RTCSetInterval = 60;
 
 	if (!smbchg_dev) {
 		CHG_DBG("%s: driver not ready yet!\n", __func__);
@@ -3752,7 +3751,7 @@ static void asus_batt_alarm_arm(void)
 	}
 
 	mtNow = current_kernel_time();
-	new_batAlarm_time.tv_sec = mtNow.tv_sec + RTCSetInterval;
+	new_batAlarm_time.tv_sec = mtNow.tv_sec + 60;
 	new_batAlarm_time.tv_nsec = 0;
 	spin_lock_irqsave(&bat_alarm_slock, batflags);
 	alarm_start(&bat_alarm, timespec_to_ktime(new_batAlarm_time));
@@ -4614,10 +4613,6 @@ irqreturn_t smblib_handle_usb_plugin(int irq, void *data)
 {
 	struct smb_irq_data *irq_data = data;
 	struct smb_charger *chg = irq_data->parent_data;
-#ifdef CONFIG_MACH_ASUS_SDM660
-	u8 stat;
-	int rc;
-#endif
 
 	mutex_lock(&chg->lock);
 	if (chg->pd_hard_reset)
@@ -4625,21 +4620,6 @@ irqreturn_t smblib_handle_usb_plugin(int irq, void *data)
 	else
 		smblib_usb_plugin_locked(chg);
 
-#ifdef CONFIG_MACH_ASUS_SDM660
-	/*
-	 * Make sure the ASUS removal cleanup runs on every VBUS falling
-	 * edge. The normal plugin path skips smblib_uusb_removal() when it
-	 * sees a fake insertion, a PD hard reset, or a non-micro-USB
-	 * connector, which can leave the charging flow and LED running
-	 * after the cable is gone.
-	 */
-	rc = smblib_read(chg, USBIN_BASE + INT_RT_STS_OFFSET, &stat);
-	if (rc >= 0 && !(stat & USBIN_PLUGIN_RT_STS_BIT)) {
-		chg->typec_present = false;
-		asus_flow_processing = 0;
-		smblib_uusb_removal(chg);
-	}
-#endif
 	mutex_unlock(&chg->lock);
 	return IRQ_HANDLED;
 }
