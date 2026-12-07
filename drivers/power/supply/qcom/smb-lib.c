@@ -913,6 +913,15 @@ static void smblib_uusb_removal(struct smb_charger *chg)
 	printk("%s: Charger removed \n", __func__);
 /* Huaqin add for ZQL1650-68 Realize jeita function by fangaijun at 2018/02/03 end */
 #endif /* CONFIG_MACH_ASUS_SDM660 */
+
+	/*
+	 * This can be reached from a delayed work (monitor / adapter
+	 * detection) rather than the USBIN IRQ, in which case nothing has
+	 * notified userspace yet. Send the update here so the charging
+	 * indication does not stay stuck after the cable is gone.
+	 */
+	if (chg->usb_psy)
+		power_supply_changed(chg->usb_psy);
 }
 
 void smblib_suspend_on_debug_battery(struct smb_charger *chg)
@@ -3722,7 +3731,15 @@ static enum alarmtimer_restart batAlarm_handler(struct alarm *alarm, ktime_t now
 {
 	return ALARMTIMER_NORESTART;
 }
-void asus_batt_RTC_work(struct work_struct *dat)
+
+/*
+ * Arm the next RTC wakeup synchronously. The charger interrupts cannot
+ * wake the SoC from suspend, so this alarm is what brings us back up to
+ * run JEITA and pet the charger watchdog. It must be armed before the
+ * ASUS wakelock is released, otherwise the system can suspend with no
+ * wakeup pending and the watchdog will stop charging.
+ */
+static void asus_batt_alarm_arm(void)
 {
 	unsigned long batflags;
 	struct timespec new_batAlarm_time;
@@ -3733,16 +3750,18 @@ void asus_batt_RTC_work(struct work_struct *dat)
 		CHG_DBG("%s: driver not ready yet!\n", __func__);
 		return;
 	}
+
 	mtNow = current_kernel_time();
-	new_batAlarm_time.tv_sec = 0;
-	new_batAlarm_time.tv_nsec = 0;
-
-	RTCSetInterval = 60;
-
 	new_batAlarm_time.tv_sec = mtNow.tv_sec + RTCSetInterval;
+	new_batAlarm_time.tv_nsec = 0;
 	spin_lock_irqsave(&bat_alarm_slock, batflags);
 	alarm_start(&bat_alarm, timespec_to_ktime(new_batAlarm_time));
 	spin_unlock_irqrestore(&bat_alarm_slock, batflags);
+}
+
+void asus_batt_RTC_work(struct work_struct *dat)
+{
+	asus_batt_alarm_arm();
 }
 #endif /* CONFIG_MACH_ASUS_SDM660 */
 
@@ -4016,7 +4035,12 @@ void asus_min_monitor_work(struct work_struct *work)
 /* Huaqin add for ZQL1650-68 systme suspend 1 min run sw jeita by fangaijun at 2018/02/06 end */
 		schedule_delayed_work(&smbchg_dev->asus_min_monitor_work, msecs_to_jiffies(ASUS_MONITOR_CYCLE));
 /* Huaqin add for ZQL1650-68 systme suspend 1 min run sw jeita by fangaijun at 2018/02/06 start */
-		schedule_delayed_work(&smbchg_dev->asus_batt_RTC_work, 0);
+		/*
+		 * Arm the alarm here instead of queueing asus_batt_RTC_work:
+		 * the wakelock is dropped right below, and the system must
+		 * not be able to suspend before the wakeup is armed.
+		 */
+		asus_batt_alarm_arm();
 /* Huaqin add for ZQL1650-68 systme suspend 1 min run sw jeita by fangaijun at 2018/02/06 end */
 	}
 	asus_smblib_relax(smbchg_dev);

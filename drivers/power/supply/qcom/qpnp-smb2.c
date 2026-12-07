@@ -2724,6 +2724,20 @@ static int smb2_resume(struct device *dev)
 	int nextJEITAinterval;
 
 	if (!asus_get_prop_usb_present(smbchg_dev)) {
+		/*
+		 * The PMIC USBIN interrupt is not routed through the MPM
+		 * wake GIC on this platform, so a cable removal that happens
+		 * while the system is suspended cannot wake us up. We only
+		 * notice it on the next resume (RTC alarm or user input), so
+		 * make sure that resume tears the ASUS charging flow down
+		 * instead of returning early. Keep the system awake until the
+		 * monitor work has run; workqueues are still frozen at this
+		 * point in the resume sequence.
+		 */
+		if (smbchg_dev->typec_present) {
+			asus_smblib_stay_awake(smbchg_dev);
+			smblib_asus_monitor_start(smbchg_dev, 0);
+		}
 		return 0;
 	}
 	asus_smblib_stay_awake(smbchg_dev);
