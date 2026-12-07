@@ -72,7 +72,7 @@ static bool dload_mode_enabled;
 static void *emergency_dload_mode_addr;
 static bool scm_dload_supported;
 
-static bool force_warm_reboot = true;
+static bool force_warm_reboot;
 
 /* interface for exporting attributes */
 struct reset_attribute {
@@ -464,6 +464,7 @@ static void halt_spmi_pmic_arbiter(void)
 	}
 }
 
+extern bool in_panic_state(void);
 static void msm_restart_prepare(const char *cmd)
 {
 	bool need_warm_reset = false;
@@ -486,11 +487,11 @@ static void msm_restart_prepare(const char *cmd)
 				(cmd != NULL && cmd[0] != '\0'));
 	}
 
-	if (force_warm_reboot)
+	if (force_warm_reboot || in_panic_state())
 		pr_info("Forcing a warm reset of the system\n");
 
 	/* Hard reset the PMIC unless memory contents must be maintained. */
-	if (force_warm_reboot || need_warm_reset)
+	if (force_warm_reboot || need_warm_reset || in_panic_state())
 		qpnp_pon_system_pwr_off(PON_POWER_OFF_WARM_RESET);
 	else
 		qpnp_pon_system_pwr_off(PON_POWER_OFF_HARD_RESET);
@@ -647,6 +648,9 @@ static int msm_restart_probe(struct platform_device *pdev)
 	set_dload_mode(download_mode);
 	if (!download_mode)
 		scm_disable_sdi();
+
+	force_warm_reboot = of_property_read_bool(dev->of_node,
+						"qcom,force-warm-reboot");
 
 	return 0;
 
