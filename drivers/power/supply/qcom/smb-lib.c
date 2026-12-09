@@ -51,7 +51,6 @@ static unsigned int forced_current = 2000;
 module_param(forced_current, uint, S_IWUSR | S_IRUGO);
 
 #ifdef CONFIG_FORCE_FAST_CHARGE
-#include <linux/fastchg.h>
 static bool const_icl_enable = true;
 module_param(const_icl_enable, bool, 0644);
 #define CONST_ICL_UA 2500000
@@ -1017,12 +1016,6 @@ static int set_sdp_current(struct smb_charger *chg, int icl_ua)
 	int rc;
 	u8 icl_options;
 	const struct apsd_result *apsd_result = smblib_get_apsd_result(chg);
-
-#ifdef CONFIG_FORCE_FAST_CHARGE
-	if (force_fast_charge_enabled() && icl_ua == USBIN_500MA) {
-		icl_ua = USBIN_900MA;
-	}
-#endif
 
 	/* power source is SDP */
 	switch (icl_ua) {
