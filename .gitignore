@@ -142,3 +142,7 @@ Android.bp
 
 # Build directory
 /out/
+
+# KernelSU
+/KernelSU/
+drivers/kernelsu
