@@ -84,6 +84,7 @@ struct raw_sock {
 	struct sock sk;
 	int bound;
 	int ifindex;
+	struct net_device *dev; /* bound device, a reference is held */
 	struct list_head notifier;
 	int loopback;
 	int recv_own_msgs;
@@ -285,15 +286,27 @@ static void raw_notify(struct raw_sock *ro, unsigned long msg,
 
 	case NETDEV_UNREGISTER:
 		lock_sock(sk);
+
+		/* recheck the bound device under lock_sock(), it may have
+		 * been changed by raw_bind()
+		 */
+		if (ro->dev != dev) {
+			release_sock(sk);
+			break;
+		}
+
 		/* remove current filters & unregister */
-		if (ro->bound)
+		if (ro->bound) {
 			raw_disable_allfilters(dev_net(dev), dev, sk);
+			dev_put(ro->dev);
+		}
 
 		if (ro->count > 1)
 			kfree(ro->filter);
 
 		ro->ifindex = 0;
 		ro->bound   = 0;
+		ro->dev     = NULL;
 		ro->count   = 0;
 		release_sock(sk);
 
@@ -347,6 +360,7 @@ static int raw_init(struct sock *sk)
 
 	ro->bound            = 0;
 	ro->ifindex          = 0;
+	ro->dev              = NULL;
 
 	/* set default filter to single entry dfilter */
 	ro->dfilter.can_id   = 0;
@@ -396,18 +410,18 @@ static int raw_release(struct socket *sock)
 
 	lock_sock(sk);
 
-	/* remove current filters & unregister */
+	/* remove current filters & unregister
+	 * the tracked reference ro->dev keeps the device's receive lists
+	 * accessible, even after the device has been moved to another
+	 * network namespace
+	 */
 	if (ro->bound) {
-		if (ro->ifindex) {
-			struct net_device *dev;
-
-			dev = dev_get_by_index(sock_net(sk), ro->ifindex);
-			if (dev) {
-				raw_disable_allfilters(dev_net(dev), dev, sk);
-				dev_put(dev);
-			}
-		} else
+		if (ro->dev) {
+			raw_disable_allfilters(sock_net(sk), ro->dev, sk);
+			dev_put(ro->dev);
+		} else {
 			raw_disable_allfilters(sock_net(sk), NULL, sk);
+		}
 	}
 
 	if (ro->count > 1)
@@ -415,6 +429,7 @@ static int raw_release(struct socket *sock)
 
 	ro->ifindex = 0;
 	ro->bound   = 0;
+	ro->dev     = NULL;
 	ro->count   = 0;
 
 	sock_orphan(sk);
@@ -431,6 +446,7 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 	struct sockaddr_can *addr = (struct sockaddr_can *)uaddr;
 	struct sock *sk = sock->sk;
 	struct raw_sock *ro = raw_sk(sk);
+	struct net_device *dev = NULL;
 	int ifindex;
 	int err = 0;
 	int notify_enetdown = 0;
@@ -446,17 +462,14 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 		goto out;
 
 	if (addr->can_ifindex) {
-		struct net_device *dev;
-
 		dev = dev_get_by_index(sock_net(sk), addr->can_ifindex);
 		if (!dev) {
 			err = -ENODEV;
 			goto out;
 		}
 		if (dev->type != ARPHRD_CAN) {
-			dev_put(dev);
 			err = -ENODEV;
-			goto out;
+			goto out_put_dev;
 		}
 		if (!(dev->flags & IFF_UP))
 			notify_enetdown = 1;
@@ -465,34 +478,42 @@ static int raw_bind(struct socket *sock, struct sockaddr *uaddr, int len)
 
 		/* filters set by default/setsockopt */
 		err = raw_enable_allfilters(sock_net(sk), dev, sk);
-		dev_put(dev);
+		if (err)
+			goto out_put_dev;
+
 	} else {
 		ifindex = 0;
 
 		/* filters set by default/setsockopt */
 		err = raw_enable_allfilters(sock_net(sk), NULL, sk);
+		if (err)
+			goto out;
 	}
 
-	if (!err) {
-		if (ro->bound) {
-			/* unregister old filters */
-			if (ro->ifindex) {
-				struct net_device *dev;
-
-				dev = dev_get_by_index(sock_net(sk),
-						       ro->ifindex);
-				if (dev) {
-					raw_disable_allfilters(dev_net(dev),
-							       dev, sk);
-					dev_put(dev);
-				}
-			} else
-				raw_disable_allfilters(sock_net(sk), NULL, sk);
+	/* unregister old filters: ro->dev keeps the receive lists of a
+	 * device that has been moved to another namespace accessible
+	 */
+	if (ro->bound) {
+		if (ro->dev) {
+			raw_disable_allfilters(sock_net(sk), ro->dev, sk);
+			/* drop reference of old ro->dev */
+			dev_put(ro->dev);
+		} else {
+			raw_disable_allfilters(sock_net(sk), NULL, sk);
 		}
-		ro->ifindex = ifindex;
-		ro->bound = 1;
 	}
+	ro->ifindex = ifindex;
+	ro->bound = 1;
+	/* bind() ok -> hold a reference for new ro->dev, so that
+	 * raw_release() can always remove the subscriptions
+	 */
+	ro->dev = dev;
+	if (ro->dev)
+		dev_hold(ro->dev);
 
+ out_put_dev:
+	/* remove reference from the device lookup */
+	dev_put(dev);
  out:
 	release_sock(sk);
 
@@ -561,14 +582,17 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		rtnl_lock();
 		lock_sock(sk);
 
-		if (ro->bound && ro->ifindex) {
-			dev = dev_get_by_index(sock_net(sk), ro->ifindex);
-			if (!dev) {
-				if (count > 1)
-					kfree(filter);
-				err = -ENODEV;
-				goto out_fil;
-			}
+		dev = ro->dev;
+		/* the reg_state check is only a shortcut: on a concurrent
+		 * NETDEV_UNREGISTER raw_notify() waits for lock_sock() and
+		 * removes the filters registered here
+		 */
+		if (ro->bound && dev &&
+		    dev->reg_state != NETREG_REGISTERED) {
+			if (count > 1)
+				kfree(filter);
+			err = -ENODEV;
+			goto out_fil;
 		}
 
 		if (ro->bound) {
@@ -604,9 +628,6 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		ro->count  = count;
 
  out_fil:
-		if (dev)
-			dev_put(dev);
-
 		release_sock(sk);
 		rtnl_unlock();
 
@@ -624,12 +645,12 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		rtnl_lock();
 		lock_sock(sk);
 
-		if (ro->bound && ro->ifindex) {
-			dev = dev_get_by_index(sock_net(sk), ro->ifindex);
-			if (!dev) {
-				err = -ENODEV;
-				goto out_err;
-			}
+		dev = ro->dev;
+		/* lockless shortcut, see CAN_RAW_FILTER */
+		if (ro->bound && dev &&
+		    dev->reg_state != NETREG_REGISTERED) {
+			err = -ENODEV;
+			goto out_err;
 		}
 
 		/* remove current error mask */
@@ -650,9 +671,6 @@ static int raw_setsockopt(struct socket *sock, int level, int optname,
 		ro->err_mask = err_mask;
 
  out_err:
-		if (dev)
-			dev_put(dev);
-
 		release_sock(sk);
 		rtnl_unlock();
 

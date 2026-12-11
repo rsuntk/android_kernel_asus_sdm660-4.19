@@ -3902,7 +3902,7 @@ static int dvb_dmxdev_add_pid(struct dmxdev *dmxdev,
 			      struct dmxdev_filter *filter, u16 pid)
 {
 	struct dmxdev_feed *feed;
-	int ret = 0;
+	int ret;
 
 	if ((filter->type != DMXDEV_TYPE_PES) ||
 	    (filter->state < DMXDEV_STATE_SET))
@@ -3921,15 +3921,18 @@ static int dvb_dmxdev_add_pid(struct dmxdev *dmxdev,
 	feed->cipher_ops.operations_count = 0;
 	feed->idx_params.enable = 0;
 
-	if (filter->state >= DMXDEV_STATE_GO)
+	list_add(&feed->next, &filter->feed.ts);
+
+	if (filter->state >= DMXDEV_STATE_GO) {
 		ret = dvb_dmxdev_start_feed(dmxdev, filter, feed);
+		if (ret < 0) {
+			list_del(&feed->next);
+			kfree(feed);
+			return ret;
+		}
+	}
 
-	if (!ret)
-		list_add(&feed->next, &filter->feed.ts);
-	else
-		kfree(feed);
-
-	return ret;
+	return 0;
 }
 
 static int dvb_dmxdev_remove_pid(struct dmxdev *dmxdev,
