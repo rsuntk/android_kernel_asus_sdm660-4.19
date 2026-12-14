@@ -817,6 +817,17 @@ int smblib_mapping_cc_delta_from_field_value(struct smb_chg_param *param,
 	return 0;
 }
 
+static void smblib_restore_float_config(struct smb_charger *chg)
+{
+	int rc;
+
+	rc = smblib_masked_write(chg, USBIN_OPTIONS_2_CFG_REG,
+				 FLOAT_OPTIONS_MASK, chg->float_cfg);
+	if (rc < 0)
+		smblib_err(chg, "Couldn't write float charger options rc=%d\n",
+			   rc);
+}
+
 static void smblib_uusb_removal(struct smb_charger *chg)
 {
 	int rc;
@@ -843,6 +854,7 @@ static void smblib_uusb_removal(struct smb_charger *chg)
 	vote(chg->awake_votable, PL_DELAY_VOTER, false, 0);
 
 	/* reset both usbin current and voltage votes */
+	vote(chg->usb_icl_votable, LEGACY_UNKNOWN_VOTER, true, 100000);
 	vote(chg->pl_enable_votable_indirect, USBIN_I_VOTER, false, 0);
 	vote(chg->pl_enable_votable_indirect, USBIN_V_VOTER, false, 0);
 	vote(chg->usb_icl_votable, SW_QC3_VOTER, false, 0);
@@ -874,6 +886,7 @@ static void smblib_uusb_removal(struct smb_charger *chg)
 	chg->usb_icl_delta_ua = 0;
 	chg->pulse_cnt = 0;
 	chg->uusb_apsd_rerun_done = false;
+	smblib_restore_float_config(chg);
 
 	/* clear USB ICL vote for USB_PSY_VOTER */
 	rc = vote(chg->usb_icl_votable, USB_PSY_VOTER, false, 0);
@@ -4455,8 +4468,7 @@ static void smblib_micro_usb_plugin(struct smb_charger *chg, bool vbus_rising)
 #ifdef CONFIG_MACH_ASUS_SDM660
 		asus_flow_processing = 0;
 #endif
-		smblib_update_usb_type(chg);
-		extcon_set_state_sync(chg->extcon, EXTCON_USB, false);
+		chg->real_charger_type = POWER_SUPPLY_TYPE_UNKNOWN;
 		smblib_uusb_removal(chg);
 	}
 }
@@ -4587,10 +4599,28 @@ void smblib_usb_plugin_locked(struct smb_charger *chg)
 					vbus_rising ? "attached" : "detached");
 }
 
+static void smblib_notify_device_mode(struct smb_charger *chg, bool enable);
+
+/* DWC3 samples the charger type when it enters peripheral mode. */
+static void smblib_update_uusb_device(struct smb_charger *chg)
+{
+	enum power_supply_type type = READ_ONCE(chg->real_charger_type);
+	bool enable = chg->typec_present && !chg->otg_present &&
+		(type == POWER_SUPPLY_TYPE_USB ||
+		 type == POWER_SUPPLY_TYPE_USB_CDP ||
+		 type == POWER_SUPPLY_TYPE_USB_FLOAT);
+
+	smblib_notify_device_mode(chg, enable);
+}
+
 irqreturn_t smblib_handle_usb_plugin(int irq, void *data)
 {
 	struct smb_irq_data *irq_data = data;
 	struct smb_charger *chg = irq_data->parent_data;
+	bool uusb = chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB;
+
+	if (uusb)
+		mutex_lock(&chg->uusb_lock);
 
 	mutex_lock(&chg->lock);
 	if (chg->pd_hard_reset)
@@ -4599,6 +4629,13 @@ irqreturn_t smblib_handle_usb_plugin(int irq, void *data)
 		smblib_usb_plugin_locked(chg);
 
 	mutex_unlock(&chg->lock);
+
+	/* The extcon notifier can synchronously call smb2_usb_set_prop(). */
+	if (uusb) {
+		smblib_update_uusb_device(chg);
+		mutex_unlock(&chg->uusb_lock);
+	}
+
 	return IRQ_HANDLED;
 }
 
@@ -4931,11 +4968,20 @@ static void smblib_notify_usb_host(struct smb_charger *chg, bool enable)
 static void smblib_handle_apsd_done(struct smb_charger *chg, bool rising)
 {
 	const struct apsd_result *apsd_result;
+	bool uusb = chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB;
+	enum power_supply_type prev;
 
 	if (!rising)
 		return;
 
+	prev = chg->real_charger_type;
 	apsd_result = smblib_update_usb_type(chg);
+
+	/* Don't reset the USB driver's vote on repeated FLOAT interrupts. */
+	if (uusb && apsd_result->bit == FLOAT_CHARGER_BIT &&
+	    (prev == POWER_SUPPLY_TYPE_USB_FLOAT ||
+	     prev == POWER_SUPPLY_TYPE_USB))
+		return;
 
 	if (!chg->typec_legacy_valid)
 		smblib_force_legacy_icl(chg, apsd_result->pst);
@@ -4946,8 +4992,7 @@ static void smblib_handle_apsd_done(struct smb_charger *chg, bool rising)
 		/* if not DCP, Enable pd here */
 		vote(chg->pd_disallowed_votable_indirect, HVDCP_TIMEOUT_VOTER,
 				false, 0);
-		if (chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB
-						|| chg->use_extcon)
+		if (!uusb && chg->use_extcon)
 			smblib_notify_device_mode(chg, true);
 		break;
 	case OCP_CHARGER_BIT:
@@ -4969,20 +5014,18 @@ static void smblib_handle_apsd_done(struct smb_charger *chg, bool rising)
 		   apsd_result->name);
 }
 
-irqreturn_t smblib_handle_usb_source_change(int irq, void *data)
+static void smblib_usb_source_change(struct smb_charger *chg)
 {
-	struct smb_irq_data *irq_data = data;
-	struct smb_charger *chg = irq_data->parent_data;
 	int rc = 0;
 	u8 stat;
 
 	if (chg->fake_usb_insertion)
-		return IRQ_HANDLED;
+		return;
 
 	rc = smblib_read(chg, APSD_STATUS_REG, &stat);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't read APSD_STATUS rc=%d\n", rc);
-		return IRQ_HANDLED;
+		return;
 	}
 	smblib_dbg(chg, PR_REGISTER, "APSD_STATUS = 0x%02x\n", stat);
 
@@ -4995,7 +5038,7 @@ irqreturn_t smblib_handle_usb_source_change(int irq, void *data)
 		 */
 		chg->uusb_apsd_rerun_done = true;
 		smblib_rerun_apsd(chg);
-		return IRQ_HANDLED;
+		return;
 	}
 
 	smblib_handle_apsd_done(chg,
@@ -5024,9 +5067,30 @@ irqreturn_t smblib_handle_usb_source_change(int irq, void *data)
 	rc = smblib_read(chg, APSD_STATUS_REG, &stat);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't read APSD_STATUS rc=%d\n", rc);
-		return IRQ_HANDLED;
+		return;
 	}
 	smblib_dbg(chg, PR_REGISTER, "APSD_STATUS = 0x%02x\n", stat);
+}
+
+irqreturn_t smblib_handle_usb_source_change(int irq, void *data)
+{
+	struct smb_irq_data *irq_data = data;
+	struct smb_charger *chg = irq_data->parent_data;
+	union power_supply_propval present;
+
+	if (chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB) {
+		mutex_lock(&chg->uusb_lock);
+		mutex_lock(&chg->lock);
+		/* The source IRQ can precede the plug IRQ or follow removal. */
+		if (!smblib_get_prop_usb_present(chg, &present) &&
+		    present.intval)
+			smblib_usb_source_change(chg);
+		mutex_unlock(&chg->lock);
+		smblib_update_uusb_device(chg);
+		mutex_unlock(&chg->uusb_lock);
+	} else {
+		smblib_usb_source_change(chg);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -5294,12 +5358,7 @@ static void smblib_handle_typec_removal(struct smb_charger *chg)
 	chg->pd_hard_reset = false;
 	chg->typec_legacy_valid = false;
 
-	/* write back the default FLOAT charger configuration */
-	rc = smblib_masked_write(chg, USBIN_OPTIONS_2_CFG_REG,
-				(u8)FLOAT_OPTIONS_MASK, chg->float_cfg);
-	if (rc < 0)
-		smblib_err(chg, "Couldn't write float charger options rc=%d\n",
-			rc);
+	smblib_restore_float_config(chg);
 
 	/* reset back to 120mS tCC debounce */
 	rc = smblib_masked_write(chg, MISC_CFG_REG, TCC_DEBOUNCE_20MS_BIT, 0);
@@ -5736,19 +5795,36 @@ static void smblib_uusb_otg_work(struct work_struct *work)
 	u8 stat;
 	bool otg;
 
+	mutex_lock(&chg->uusb_lock);
 	rc = smblib_read(chg, TYPE_C_STATUS_3_REG, &stat);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't read TYPE_C_STATUS_3 rc=%d\n", rc);
 		goto out;
 	}
 
+	/*
+	 * On Micro-USB, the ID pin determines the host role. Do not let
+	 * USBIN presence mask a grounded ID: powered OTG accessories can
+	 * make both signals active at the same time.
+	 */
 	otg = !!(stat & (U_USB_GND_NOVBUS_BIT | U_USB_GND_BIT));
-	extcon_set_state_sync(chg->extcon, EXTCON_USB_HOST, otg);
-	smblib_dbg(chg, PR_REGISTER, "TYPE_C_STATUS_3 = 0x%02x OTG=%d\n",
-			stat, otg);
+
+	if (chg->otg_present != otg) {
+		chg->otg_present = otg;
+		if (otg)
+			smblib_notify_device_mode(chg, false);
+		extcon_set_state_sync(chg->extcon, EXTCON_USB_HOST, otg);
+		if (!otg)
+			smblib_update_uusb_device(chg);
+	}
+
+	smblib_dbg(chg, PR_REGISTER, "TYPE_C_STATUS_3=0x%02x OTG=%d\n",
+		   stat, otg);
+
 	power_supply_changed(chg->usb_psy);
 
 out:
+	mutex_unlock(&chg->uusb_lock);
 	vote(chg->awake_votable, OTG_DELAY_VOTER, false, 0);
 }
 
@@ -6341,6 +6417,7 @@ int smblib_init(struct smb_charger *chg)
 	int rc = 0;
 
 	mutex_init(&chg->lock);
+	mutex_init(&chg->uusb_lock);
 	mutex_init(&chg->write_lock);
 	mutex_init(&chg->otg_oc_lock);
 	mutex_init(&chg->vconn_oc_lock);

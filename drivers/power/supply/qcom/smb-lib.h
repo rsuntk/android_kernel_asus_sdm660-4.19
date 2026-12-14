@@ -253,7 +253,8 @@ struct smb_charger {
 	/* locks */
 	struct mutex		lock;
 	struct mutex		write_lock;
-	struct mutex		ps_change_lock;
+	/* Serialize Micro-USB role changes across extcon callbacks. */
+	struct mutex		uusb_lock;
 	struct mutex		otg_oc_lock;
 	struct mutex		vconn_oc_lock;
 
