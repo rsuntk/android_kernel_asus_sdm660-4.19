@@ -144,7 +144,6 @@ sugov_apply_response_time(unsigned long util, int cpu)
 {
 	unsigned long mult = per_cpu(response_time_mult, cpu) * util;
 	return mult >> SCHED_CAPACITY_SHIFT;
->>>>>>> a96aaf744922 (sched/schedutil: Add a new tunable to dictate response time)
 }
 
 static bool sugov_should_update_freq(struct sugov_policy *sg_policy, u64 time)
