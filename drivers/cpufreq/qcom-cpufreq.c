@@ -62,14 +62,13 @@ static int set_cpu_freq(struct cpufreq_policy *policy, unsigned int new_freq)
 static int msm_cpufreq_target_index(struct cpufreq_policy *policy,
 				    unsigned int index)
 {
-	int ret;
+	int ret = 0;
 
 	mutex_lock(&per_cpu(suspend_data, policy->cpu).suspend_mutex);
 
 	if (per_cpu(suspend_data, policy->cpu).device_suspended) {
 		pr_debug("cpufreq: cpu%d scheduling frequency change in suspend\n",
 			 policy->cpu);
-		ret = -EFAULT;
 		goto done;
 	}
 
