@@ -504,20 +504,32 @@ void cpufreq_disable_fast_switch(struct cpufreq_policy *policy)
 }
 EXPORT_SYMBOL_GPL(cpufreq_disable_fast_switch);
 
-unsigned int __resolve_freq(struct cpufreq_policy *policy,
-			    unsigned int target_freq, unsigned int relation)
+static unsigned int __resolve_freq_idx(struct cpufreq_policy *policy,
+				       unsigned int target_freq,
+				       unsigned int relation, int *idx)
 {
-	unsigned int idx;
+	unsigned int index;
 
 	target_freq = clamp_val(target_freq, policy->min, policy->max);
 
-	if (!policy->freq_table)
+	if (!policy->freq_table) {
+		if (idx)
+			*idx = -EINVAL;
 		return target_freq;
+	}
 
-	idx = cpufreq_frequency_table_target(policy, target_freq, relation);
-	policy->cached_resolved_idx = idx;
+	index = cpufreq_frequency_table_target(policy, target_freq, relation);
+	policy->cached_resolved_idx = index;
 	policy->cached_target_freq = target_freq;
-	return policy->freq_table[idx].frequency;
+	if (idx)
+		*idx = index;
+	return policy->freq_table[index].frequency;
+}
+
+unsigned int __resolve_freq(struct cpufreq_policy *policy,
+			    unsigned int target_freq, unsigned int relation)
+{
+	return __resolve_freq_idx(policy, target_freq, relation, NULL);
 }
 
 /**
@@ -2052,9 +2064,14 @@ static int __target_index(struct cpufreq_policy *policy, int index)
 	}
 
 	retval = cpufreq_driver->target_index(policy, index);
-	if (retval)
-		pr_err("%s: Failed to change cpu frequency: %d\n", __func__,
-		       retval);
+	if (retval) {
+		if (retval == -EBUSY)
+			pr_debug("%s: CPU%d frequency change deferred: %d\n",
+				 __func__, policy->cpu, retval);
+		else
+			pr_err("%s: Failed to change cpu frequency: %d\n",
+			       __func__, retval);
+	}
 
 	if (notify) {
 		cpufreq_freq_transition_end(policy, &freqs, retval);
@@ -2081,11 +2098,12 @@ int __cpufreq_driver_target(struct cpufreq_policy *policy,
 			    unsigned int relation)
 {
 	unsigned int old_target_freq = target_freq;
+	int index = -EINVAL;
 
 	if (cpufreq_disabled())
 		return -ENODEV;
 
-	target_freq = __resolve_freq(policy, target_freq, relation);
+	target_freq = __resolve_freq_idx(policy, target_freq, relation, &index);
 
 	pr_debug("target for CPU %u: %u kHz, relation %u, requested %u kHz\n",
 		 policy->cpu, target_freq, relation, old_target_freq);
@@ -2097,10 +2115,10 @@ int __cpufreq_driver_target(struct cpufreq_policy *policy,
 	if (cpufreq_driver->target)
 		return cpufreq_driver->target(policy, target_freq, relation);
 
-	if (!cpufreq_driver->target_index)
+	if (!cpufreq_driver->target_index || index < 0)
 		return -EINVAL;
 
-	return __target_index(policy, policy->cached_resolved_idx);
+	return __target_index(policy, index);
 }
 EXPORT_SYMBOL_GPL(__cpufreq_driver_target);
 
