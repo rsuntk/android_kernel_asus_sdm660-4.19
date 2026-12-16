@@ -91,6 +91,9 @@ static inline u64 sugov_calc_freq_response_ms(struct sugov_policy *sg_policy)
 	unsigned int max_freq, sec_max_freq;
 
 	max_freq = sg_policy->policy->cpuinfo.max_freq;
+	if (!max_freq)
+		return 0;
+
 	sec_max_freq = __resolve_freq(sg_policy->policy,
 				      max_freq - 1,
 				      CPUFREQ_RELATION_H);
@@ -100,9 +103,14 @@ static inline u64 sugov_calc_freq_response_ms(struct sugov_policy *sg_policy)
 	 * second highest frequency. So effectively our response time is the
 	 * util at which we cross the cap@2nd_highest_freq.
 	 */
-	cap = sec_max_freq * cap / max_freq;
+	cap = div_u64((u64)cap * sec_max_freq, max_freq);
 
-	return approximate_runtime(cap + 1);
+	/*
+	 * approximate_runtime() requires the target util to be at most
+	 * SCHED_CAPACITY_SCALE; passing a larger value loops forever.
+	 */
+	return approximate_runtime(min_t(unsigned long, cap + 1,
+					 SCHED_CAPACITY_SCALE));
 }
 
 static inline void sugov_update_response_time_mult(struct sugov_policy *sg_policy)
@@ -114,7 +122,10 @@ static inline void sugov_update_response_time_mult(struct sugov_policy *sg_polic
 		sg_policy->freq_response_time_ms = sugov_calc_freq_response_ms(sg_policy);
 
 	mult = sg_policy->freq_response_time_ms * SCHED_CAPACITY_SCALE;
-	mult /=	sg_policy->tunables->response_time_ms;
+	if (unlikely(!sg_policy->tunables->response_time_ms))
+		mult = 0;
+	else
+		mult /= sg_policy->tunables->response_time_ms;
 
 	if (WARN_ON_ONCE(!mult))
 		mult = SCHED_CAPACITY_SCALE;
@@ -354,6 +365,9 @@ static inline unsigned long sugov_apply_dvfs_headroom(unsigned long util, int cp
 	if (!util)
 		return 0;
 
+	if (util > SCHED_CAPACITY_SCALE)
+		util = SCHED_CAPACITY_SCALE;
+
 	/*
 	 * What is the possible worst case scenario for updating util_avg, ctx
 	 * switch or TICK?
@@ -405,6 +419,8 @@ unsigned long sugov_effective_cpu_perf(int cpu, unsigned long actual,
 {
 	/* Add dvfs headroom to actual utilization */
 	actual = sugov_apply_response_time(actual, cpu);
+	if (actual > SCHED_CAPACITY_SCALE)
+		actual = SCHED_CAPACITY_SCALE;
 	actual = sugov_apply_dvfs_headroom(actual, cpu);
 
 	/*
@@ -747,7 +763,7 @@ static struct governor_attr rate_limit_us = __ATTR_RW(rate_limit_us);
 static ssize_t response_time_ms_show(struct gov_attr_set *attr_set, char *buf)
 {
 	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
-	return sprintf(buf, "%u\n", tunables->response_time_ms);
+	return sysfs_emit(buf, "%u\n", tunables->response_time_ms);
 }
 
 static ssize_t
@@ -757,18 +773,20 @@ response_time_ms_store(struct gov_attr_set *attr_set, const char *buf, size_t co
 	struct sugov_policy *sg_policy;
 	unsigned int response_time_ms;
 
-	if (kstrtouint(buf, 10, &response_time_ms))
+	if (kstrtouint(buf, 10, &response_time_ms) || !response_time_ms)
 		return -EINVAL;
+
+	mutex_lock(&global_tunables_lock);
 
 	/* XXX need special handling for high values? */
 	tunables->response_time_ms = response_time_ms;
 
 	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook) {
-		if (sg_policy->tunables == tunables) {
+		if (sg_policy->tunables == tunables)
 			sugov_update_response_time_mult(sg_policy);
-			break;
-		}
 	}
+
+	mutex_unlock(&global_tunables_lock);
 
 	return count;
 }
@@ -930,6 +948,7 @@ static int sugov_init(struct cpufreq_policy *policy)
 		sg_policy->tunables = global_tunables;
 
 		gov_attr_set_get(&global_tunables->attr_set, &sg_policy->tunables_hook);
+		sugov_update_response_time_mult(sg_policy);
 		sugov_build_dvfs_headroom_lut(sg_policy);
 		goto out;
 	}
