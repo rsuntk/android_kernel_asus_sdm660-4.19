@@ -69,6 +69,7 @@ static int msm_cpufreq_target_index(struct cpufreq_policy *policy,
 	if (per_cpu(suspend_data, policy->cpu).device_suspended) {
 		pr_debug("cpufreq: cpu%d scheduling frequency change in suspend\n",
 			 policy->cpu);
+		ret = -EBUSY;
 		goto done;
 	}
 
@@ -220,21 +221,30 @@ static int msm_cpufreq_resume(void)
 	struct cpufreq_policy policy;
 
 	for_each_possible_cpu(cpu) {
+		mutex_lock(&per_cpu(suspend_data, cpu).suspend_mutex);
 		per_cpu(suspend_data, cpu).device_suspended = 0;
+		mutex_unlock(&per_cpu(suspend_data, cpu).suspend_mutex);
 	}
 
 	/*
-	 * Freq request might be rejected during suspend, resulting
-	 * in policy->cur violating min/max constraint.
-	 * Correct the frequency as soon as possible.
+	 * Freq requests might have been rejected during suspend, leaving
+	 * policy->cur out of sync with the hardware or violating min/max
+	 * constraints. Re-sync all online policies now that frequency changes
+	 * are allowed again.
 	 */
 	get_online_cpus();
 	for_each_online_cpu(cpu) {
+		unsigned int hw_freq;
+
 		ret = cpufreq_get_policy(&policy, cpu);
 		if (ret)
 			continue;
-		if (policy.cur <= policy.max && policy.cur >= policy.min)
+
+		hw_freq = msm_cpufreq_get_freq(cpu);
+		if (policy.cur == hw_freq &&
+		    policy.cur <= policy.max && policy.cur >= policy.min)
 			continue;
+
 		cpufreq_update_policy(cpu);
 	}
 	put_online_cpus();
