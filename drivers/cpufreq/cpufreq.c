@@ -830,7 +830,8 @@ ssize_t cpufreq_show_cpus(const struct cpumask *mask, char *buf)
 	}
 
 	/* Remove the extra space at the end */
-	i--;
+	if (i)
+		i--;
 
 	i += sprintf(&buf[i], "\n");
 	return i;
