@@ -101,7 +101,7 @@ static inline void ipcm_init_sk(struct ipcm_cookie *ipcm,
 	ipcm_init(ipcm);
 
 	ipcm->sockc.tsflags = inet->sk.sk_tsflags;
-	ipcm->oif = READ_ONCE(inet->sk.sk_bound_dev_if);
+	ipcm->oif = inet->sk.sk_bound_dev_if;
 	ipcm->addr = inet->inet_saddr;
 	ipcm->protocol = inet->inet_num;
 }
