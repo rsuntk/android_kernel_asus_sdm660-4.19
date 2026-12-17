@@ -353,7 +353,7 @@ static void netlink_overrun(struct sock *sk)
 	if (!(nlk->flags & NETLINK_F_RECV_NO_ENOBUFS)) {
 		if (!test_and_set_bit(NETLINK_S_CONGESTED,
 				      &nlk_sk(sk)->state)) {
-			WRITE_ONCE(sk->sk_err, ENOBUFS);
+			sk->sk_err = ENOBUFS;
 			sk->sk_error_report(sk);
 		}
 	}
@@ -1596,7 +1596,7 @@ static int do_one_set_err(struct sock *sk, struct netlink_set_err_data *p)
 		goto out;
 	}
 
-	WRITE_ONCE(sk->sk_err, p->code);
+	sk->sk_err = p->code;
 	sk->sk_error_report(sk);
 out:
 	return ret;
@@ -2011,7 +2011,7 @@ static int netlink_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	    atomic_read(&sk->sk_rmem_alloc) <= sk->sk_rcvbuf / 2) {
 		ret = netlink_dump(sk);
 		if (ret) {
-			WRITE_ONCE(sk->sk_err, -ret);
+			sk->sk_err = -ret;
 			sk->sk_error_report(sk);
 		}
 	}
@@ -2437,7 +2437,7 @@ void netlink_ack(struct sk_buff *in_skb, struct nlmsghdr *nlh, int err,
 
 	skb = nlmsg_new(payload + tlvlen, GFP_KERNEL);
 	if (!skb) {
-		WRITE_ONCE(NETLINK_CB(in_skb).sk->sk_err, ENOBUFS);
+		NETLINK_CB(in_skb).sk->sk_err = ENOBUFS;
 		NETLINK_CB(in_skb).sk->sk_error_report(NETLINK_CB(in_skb).sk);
 		return;
 	}
