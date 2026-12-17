@@ -776,8 +776,6 @@ response_time_ms_store(struct gov_attr_set *attr_set, const char *buf, size_t co
 	if (kstrtouint(buf, 10, &response_time_ms) || !response_time_ms)
 		return -EINVAL;
 
-	mutex_lock(&global_tunables_lock);
-
 	/* XXX need special handling for high values? */
 	tunables->response_time_ms = response_time_ms;
 
@@ -785,8 +783,6 @@ response_time_ms_store(struct gov_attr_set *attr_set, const char *buf, size_t co
 		if (sg_policy->tunables == tunables)
 			sugov_update_response_time_mult(sg_policy);
 	}
-
-	mutex_unlock(&global_tunables_lock);
 
 	return count;
 }
