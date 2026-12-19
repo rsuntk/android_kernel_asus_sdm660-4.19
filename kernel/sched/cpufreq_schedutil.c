@@ -105,12 +105,7 @@ static inline u64 sugov_calc_freq_response_ms(struct sugov_policy *sg_policy)
 	 */
 	cap = div_u64((u64)cap * sec_max_freq, max_freq);
 
-	/*
-	 * approximate_runtime() requires the target util to be at most
-	 * SCHED_CAPACITY_SCALE; passing a larger value loops forever.
-	 */
-	return approximate_runtime(min_t(unsigned long, cap + 1,
-					 SCHED_CAPACITY_SCALE));
+	return approximate_runtime(cap + 1);
 }
 
 /*
@@ -385,9 +380,6 @@ static inline unsigned long sugov_apply_dvfs_headroom(unsigned long util, int cp
 	if (!util)
 		return 0;
 
-	if (util > SCHED_CAPACITY_SCALE)
-		util = SCHED_CAPACITY_SCALE;
-
 	/*
 	 * What is the possible worst case scenario for updating util_avg, ctx
 	 * switch or TICK?
@@ -439,8 +431,6 @@ unsigned long sugov_effective_cpu_perf(int cpu, unsigned long actual,
 {
 	/* Add dvfs headroom to actual utilization */
 	actual = sugov_apply_response_time(actual, cpu);
-	if (actual > SCHED_CAPACITY_SCALE)
-		actual = SCHED_CAPACITY_SCALE;
 	actual = sugov_apply_dvfs_headroom(actual, cpu);
 
 	/*
@@ -793,7 +783,7 @@ response_time_ms_store(struct gov_attr_set *attr_set, const char *buf, size_t co
 	struct sugov_policy *sg_policy;
 	unsigned int response_time_ms;
 
-	if (kstrtouint(buf, 10, &response_time_ms) || !response_time_ms)
+	if (kstrtouint(buf, 10, &response_time_ms))
 		return -EINVAL;
 
 	/* XXX need special handling for high values? */
