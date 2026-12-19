@@ -1047,6 +1047,8 @@ static int clk_byte2_determine_rate(struct clk_hw *hw,
 		return -EINVAL;
 
 	p = req->best_parent_hw;
+	if (!p)
+		return -EINVAL;
 	req->best_parent_rate = parent_rate = clk_hw_round_rate(p, rate);
 
 	div = DIV_ROUND_UP((2 * parent_rate), rate) - 1;
@@ -1125,6 +1127,9 @@ static int clk_pixel_determine_rate(struct clk_hw *hw,
 	unsigned long request, src_rate;
 	int delta = 100000;
 	const struct frac_entry *frac = frac_table_pixel;
+
+	if (!req->best_parent_hw)
+		return -EINVAL;
 
 	for (; frac->num; frac++) {
 		request = (req->rate * frac->den) / frac->num;
@@ -1273,6 +1278,9 @@ static int clk_dp_set_rate_and_parent(struct clk_hw *hw, unsigned long rate,
 static int clk_dp_determine_rate(struct clk_hw *hw,
 		struct clk_rate_request *req)
 {
+	if (!req->best_parent_hw)
+		return -EINVAL;
+
 	req->best_parent_rate = clk_hw_round_rate(req->best_parent_hw,
 							req->best_parent_rate);
 	return 0;
@@ -1920,6 +1928,8 @@ static int clk_esc_determine_rate(struct clk_hw *hw,
 		return -EINVAL;
 
 	p = req->best_parent_hw;
+	if (!p)
+		return -EINVAL;
 	req->best_parent_rate = parent_rate = clk_hw_round_rate(p, rate);
 
 	div = ((2 * parent_rate) / rate) - 1;

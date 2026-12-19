@@ -552,6 +552,8 @@ static int clk_rcg_bypass2_determine_rate(struct clk_hw *hw,
 	struct clk_hw *p;
 
 	p = req->best_parent_hw;
+	if (!p)
+		return -EINVAL;
 	req->best_parent_rate = clk_hw_round_rate(p, req->rate);
 	req->rate = req->best_parent_rate;
 
@@ -608,6 +610,9 @@ static int clk_rcg_pixel_determine_rate(struct clk_hw *hw,
 	int delta = 100000;
 	const struct frac_entry *frac = pixel_table;
 	unsigned long request, src_rate;
+
+	if (!req->best_parent_hw)
+		return -EINVAL;
 
 	for (; frac->num; frac++) {
 		request = (req->rate * frac->den) / frac->num;
