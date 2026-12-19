@@ -250,6 +250,21 @@ error:
 }
 EXPORT_SYMBOL(msm_dss_config_vreg_opt_mode);
 
+static int msm_dss_disable_vreg_vote(struct dss_vreg *vreg)
+{
+	int rc;
+
+	/* Provider state is shared; balance this consumer's own vote instead. */
+	if (!vreg->enable_count)
+		return 0;
+
+	rc = regulator_disable(vreg->vreg);
+	if (!rc)
+		vreg->enable_count--;
+
+	return rc;
+}
+
 int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
 {
 	int i = 0, rc = 0;
@@ -286,6 +301,7 @@ int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
 					in_vreg[i].vreg_name);
 				goto disable_vreg;
 			}
+			in_vreg[i].enable_count++;
 		}
 	} else {
 		for (i = num_vreg-1; i >= 0; i--) {
@@ -295,8 +311,7 @@ int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
 			regulator_set_load(in_vreg[i].vreg,
 				in_vreg[i].load[DSS_REG_MODE_DISABLE]);
 
-			if (regulator_is_enabled(in_vreg[i].vreg))
-				regulator_disable(in_vreg[i].vreg);
+			msm_dss_disable_vreg_vote(&in_vreg[i]);
 
 			if (in_vreg[i].post_off_sleep)
 				usleep_range(in_vreg[i].post_off_sleep * 1000,
@@ -316,7 +331,7 @@ vreg_set_opt_mode_fail:
 				in_vreg[i].pre_off_sleep * 1000);
 		regulator_set_load(in_vreg[i].vreg,
 			in_vreg[i].load[DSS_REG_MODE_DISABLE]);
-		regulator_disable(in_vreg[i].vreg);
+		msm_dss_disable_vreg_vote(&in_vreg[i]);
 		if (in_vreg[i].post_off_sleep)
 			usleep_range(in_vreg[i].post_off_sleep * 1000,
 				in_vreg[i].post_off_sleep * 1000);

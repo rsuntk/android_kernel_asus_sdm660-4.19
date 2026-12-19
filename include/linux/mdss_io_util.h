@@ -60,6 +60,8 @@ struct dss_vreg {
 	int post_off_sleep;
 	bool lp_disable_allowed;
 	bool disabled;
+	/* Number of regulator votes owned by msm_dss_enable_vreg(). */
+	unsigned int enable_count;
 };
 
 struct dss_gpio {
