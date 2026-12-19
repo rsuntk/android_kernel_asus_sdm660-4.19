@@ -113,6 +113,26 @@ static inline u64 sugov_calc_freq_response_ms(struct sugov_policy *sg_policy)
 					 SCHED_CAPACITY_SCALE));
 }
 
+/*
+ * Cap the initial response time used by schedutil. The raw PELT response time
+ * is around 100-150ms, which lets a newly busy CPU stay at a low frequency
+ * long after it has become busy. Waiting that long adds noticeable scheduling
+ * latency, so default to a 32ms response (the PELT half-life) and let userspace
+ * raise it again through the response_time_ms sysfs tunable if it prefers
+ * lower power over responsiveness.
+ */
+#define SUGOV_DEFAULT_RESPONSE_TIME_MS	32
+
+static unsigned int sugov_default_response_time_ms(struct sugov_policy *sg_policy)
+{
+	u64 response_time_ms = sugov_calc_freq_response_ms(sg_policy);
+
+	if (!response_time_ms || response_time_ms > SUGOV_DEFAULT_RESPONSE_TIME_MS)
+		response_time_ms = SUGOV_DEFAULT_RESPONSE_TIME_MS;
+
+	return response_time_ms;
+}
+
 static inline void sugov_update_response_time_mult(struct sugov_policy *sg_policy)
 {
 	unsigned long mult;
@@ -959,7 +979,7 @@ static int sugov_init(struct cpufreq_policy *policy)
 	sg_policy->tunables = tunables;
 
 	tunables->rate_limit_us = 2000;
-	tunables->response_time_ms = sugov_calc_freq_response_ms(sg_policy);
+	tunables->response_time_ms = sugov_default_response_time_ms(sg_policy);
 	sugov_update_response_time_mult(sg_policy);
 	sugov_build_dvfs_headroom_lut(sg_policy);
 
