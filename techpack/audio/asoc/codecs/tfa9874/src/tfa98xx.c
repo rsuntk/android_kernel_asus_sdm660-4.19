@@ -101,7 +101,7 @@ module_param(pcm_sample_format, int, S_IRUGO);
 MODULE_PARM_DESC(pcm_sample_format,
 		 "PCM sample format: 0=S16_LE, 1=S24_LE, 2=S32_LE, 3=dynamic\n");
 
-static int pcm_no_constraint = 0;
+static int pcm_no_constraint = 1;
 module_param(pcm_no_constraint, int, S_IRUGO);
 MODULE_PARM_DESC(pcm_no_constraint,
 		 "do not use constraints for PCM parameters\n");
@@ -331,15 +331,6 @@ static void tfa98xx_inputdev_unregister(struct tfa98xx *tfa98xx)
 {
 	__tfa98xx_inputdev_check_register(tfa98xx, true);
 }
-
-#ifdef CONFIG_MACH_ASUS_SDM660
-int send_tfa_cal_apr(void *buf, int cmd_size, bool bRead)
-{
-	return 0;
-}
-#else
-extern int send_tfa_cal_apr(void *buf, int cmd_size, bool bRead);
-#endif
 
 #ifdef CONFIG_DEBUG_FS
 /* OTC reporting
@@ -733,14 +724,7 @@ static ssize_t tfa98xx_dbgfs_rpc_read(struct file *file, char __user *user_buf,
 	}
 
 	mutex_lock(&tfa98xx->dsp_lock);
-#ifdef CONFIG_MACH_ASUS_SDM660
-	if (tfa98xx->tfa->is_probus_device)
-		error = send_tfa_cal_apr(buffer, count, true);
-	else
-		error = tfa_dsp_msg_read(tfa98xx->tfa, count, buffer);
-#else
 	error = tfa_dsp_msg_read(tfa98xx->tfa, count, buffer);
-#endif
 	mutex_unlock(&tfa98xx->dsp_lock);
 	if (error != Tfa98xx_Error_Ok) {
 		pr_debug("[0x%x] tfa_dsp_msg_read error: %d\n",
@@ -789,23 +773,6 @@ static ssize_t tfa98xx_dbgfs_rpc_send(struct file *file,
 		kfree(msg_file);
 		return -EFAULT;
 	}
-
-#ifdef CONFIG_MACH_ASUS_SDM660
-	if (tfa98xx->tfa->is_probus_device) {
-		mutex_lock(&tfa98xx->dsp_lock);
-		error = send_tfa_cal_apr(msg_file->data, msg_file->size, false);
-		if (error != Tfa98xx_Error_Ok) {
-			pr_debug("[0x%x] dsp_msg error: %d\n",
-				 tfa98xx->i2c->addr, error);
-			err = -EIO;
-		}
-		mutex_unlock(&tfa98xx->dsp_lock);
-		mdelay(2);
-		kfree(msg_file);
-
-		return err ? err : count;
-	}
-#endif
 
 	mutex_lock(&tfa98xx->dsp_lock);
 	if ((msg_file->data[0] == 'M') && (msg_file->data[1] == 'G')) {
@@ -1507,6 +1474,8 @@ static int tfa98xx_get_cal_ctl(struct snd_kcontrol *kcontrol,
 #define CHIP_RIGHT_ADDR (0x35)
 #define CHIP_RCV_ADDR (0x34)
 
+static int tfa98xx_chip_selector = CHIP_SELECTOR_STEREO;
+
 static int tfa98xx_info_stereo_ctl(struct snd_kcontrol *kcontrol,
 				   struct snd_ctl_elem_info *uinfo)
 {
@@ -1522,10 +1491,15 @@ static int tfa98xx_set_stereo_ctl(struct snd_kcontrol *kcontrol,
 {
 	struct tfa98xx *tfa98xx;
 	int selector;
+	int changed;
 
 	selector = ucontrol->value.integer.value[0];
+	if (selector < CHIP_SELECTOR_STEREO || selector > CHIP_SELECTOR_RCV)
+		return -EINVAL;
 
 	mutex_lock(&tfa98xx_mutex);
+	changed = tfa98xx_chip_selector != selector;
+	tfa98xx_chip_selector = selector;
 	list_for_each_entry (tfa98xx, &tfa98xx_device_list, list) {
 		if (selector == CHIP_SELECTOR_LEFT) {
 			if (tfa98xx->i2c->addr == CHIP_LEFT_ADDR)
@@ -1549,18 +1523,14 @@ static int tfa98xx_set_stereo_ctl(struct snd_kcontrol *kcontrol,
 	}
 	mutex_unlock(&tfa98xx_mutex);
 
-	return 1;
+	return changed;
 }
 
 static int tfa98xx_get_stereo_ctl(struct snd_kcontrol *kcontrol,
 				  struct snd_ctl_elem_value *ucontrol)
 {
-	struct tfa98xx *tfa98xx;
-
 	mutex_lock(&tfa98xx_mutex);
-	list_for_each_entry (tfa98xx, &tfa98xx_device_list, list) {
-		ucontrol->value.integer.value[0] = tfa98xx->flags;
-	}
+	ucontrol->value.integer.value[0] = tfa98xx_chip_selector;
 	mutex_unlock(&tfa98xx_mutex);
 
 	return 0;
@@ -1582,7 +1552,7 @@ static int tfa98xx_create_controls(struct tfa98xx *tfa98xx)
 	 */
 
 #ifdef CONFIG_MACH_ASUS_SDM660
-	nr_controls = 4; /* Profile, stop control and stereo selector */
+	nr_controls = 3; /* Profile, stop control and stereo selector */
 #else
 	nr_controls = 2; /* Profile and stop control */
 #endif
@@ -2818,12 +2788,13 @@ static int tfa98xx_hw_params(struct snd_pcm_substream *substream,
 
 #ifdef CONFIG_MACH_ASUS_SDM660
 extern int send_tfa_cal_in_band(void *buf, int cmd_size);
-static uint8_t bytes[10] = { 0 };
+
 enum Tfa98xx_Error tfa98xx_adsp_send_calib_values(struct tfa98xx *tfa98xx)
 {
 	int ret = 0;
 	struct tfa_device *tfa = tfa98xx->tfa;
 	int value = 0, nr, dsp_cal_value = 0;
+	uint8_t bytes[10] = { 0 };
 
 	if (TFA_GET_BF(tfa, MTPEX) == 1 && tfa98xx->i2c->addr == 0x35) {
 		value = tfa_dev_mtp_get(tfa, TFA_MTP_RE25);

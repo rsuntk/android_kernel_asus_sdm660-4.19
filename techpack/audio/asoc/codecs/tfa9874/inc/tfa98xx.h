@@ -122,10 +122,6 @@ struct tfa98xx {
 	int profile;
 	int prof_vsteps [TFACONT_MAXPROFS]; /* store vstep per profile (single device) */
 
-#ifdef CONFIG_MACH_ASUS_SDM660
-	unsigned int nonDSP_stereo;
-#endif
-
 #ifdef CONFIG_DEBUG_FS
 	struct dentry *dbg_dir;
 #endif
