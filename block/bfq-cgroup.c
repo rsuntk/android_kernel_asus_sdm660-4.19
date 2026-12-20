@@ -87,7 +87,7 @@ static inline void bfq_stat_add_aux(struct bfq_stat *to,
  *
  * prfill callback for printing a bfq_stat.
  */
-static u64 blkg_prfill_stat(struct seq_file *sf, struct blkg_policy_data *pd,
+static u64 bfqg_prfill_stat(struct seq_file *sf, struct blkg_policy_data *pd,
 		int off)
 {
 	return __blkg_prfill_u64(sf, pd, bfq_stat_read((void *)pd + off));
@@ -349,13 +349,26 @@ void bfqg_and_blkg_put(struct bfq_group *bfqg)
 
 void bfqg_stats_update_legacy_io(struct request_queue *q, struct request *rq)
 {
-	struct bfq_group *bfqg = blkg_to_bfqg(rq->bio->bi_blkg);
+	struct blkcg_gq *blkg;
+	struct bfq_group *bfqg;
 
-	if (!bfqg)
+	if (!rq->bio)
 		return;
 
-	blkg_rwstat_add(&bfqg->stats.bytes, rq->cmd_flags, blk_rq_bytes(rq));
-	blkg_rwstat_add(&bfqg->stats.ios, rq->cmd_flags, 1);
+	rcu_read_lock();
+	blkg = blkg_lookup(bio_blkcg(rq->bio), q);
+	while (blkg && !blkg->online)
+		blkg = blkg->parent;
+	if (!blkg)
+		blkg = q->root_blkg;
+
+	bfqg = blkg ? blkg_to_bfqg(blkg) : NULL;
+	if (bfqg) {
+		blkg_rwstat_add(&bfqg->stats.bytes, rq->cmd_flags,
+				blk_rq_bytes(rq));
+		blkg_rwstat_add(&bfqg->stats.ios, rq->cmd_flags, 1);
+	}
+	rcu_read_unlock();
 }
 
 /* @stats = 0 */
@@ -520,12 +533,11 @@ static void bfq_cpd_free(struct blkcg_policy_data *cpd)
 	kfree(cpd_to_bfqgd(cpd));
 }
 
-static struct blkg_policy_data *bfq_pd_alloc(gfp_t gfp, struct request_queue *q,
-					     struct blkcg *blkcg)
+static struct blkg_policy_data *bfq_pd_alloc(gfp_t gfp, int node)
 {
 	struct bfq_group *bfqg;
 
-	bfqg = kzalloc_node(sizeof(*bfqg), gfp, q->node);
+	bfqg = kzalloc_node(sizeof(*bfqg), gfp, node);
 	if (!bfqg)
 		return NULL;
 
@@ -609,23 +621,20 @@ static void bfq_link_bfqg(struct bfq_data *bfqd, struct bfq_group *bfqg)
 
 struct bfq_group *bfq_bio_bfqg(struct bfq_data *bfqd, struct bio *bio)
 {
-	struct blkcg_gq *blkg = bio->bi_blkg;
+	struct blkcg_gq *blkg;
 	struct bfq_group *bfqg;
 
+	blkg = blkg_lookup(bio_blkcg(bio), bfqd->queue);
 	while (blkg) {
 		if (!blkg->online) {
 			blkg = blkg->parent;
 			continue;
 		}
 		bfqg = blkg_to_bfqg(blkg);
-		if (bfqg->online) {
-			bio_associate_blkg_from_css(bio, &blkg->blkcg->css);
+		if (bfqg && bfqg->online)
 			return bfqg;
-		}
 		blkg = blkg->parent;
 	}
-	bio_associate_blkg_from_css(bio,
-				&bfqg_to_blkg(bfqd->root_group)->blkcg->css);
 	return bfqd->root_group;
 }
 
@@ -762,17 +771,22 @@ static void *__bfq_bic_change_cgroup(struct bfq_data *bfqd,
 void bfq_bic_update_cgroup(struct bfq_io_cq *bic, struct bio *bio)
 {
 	struct bfq_data *bfqd = bic_to_bfqd(bic);
-	struct bfq_group *bfqg = bfq_bio_bfqg(bfqd, bio);
+	struct bfq_group *bfqg;
 	uint64_t serial_nr;
 
+	rcu_read_lock();
+	if (unlikely(!bfqd))
+		goto out;
+
+	bfqg = bfq_bio_bfqg(bfqd, bio);
 	serial_nr = bfqg_to_blkg(bfqg)->blkcg->css.serial_nr;
 
 	/*
 	 * Check whether blkcg has changed.  The condition may trigger
 	 * spuriously on a newly created cic but there's no harm.
 	 */
-	if (unlikely(!bfqd) || likely(bic->blkcg_serial_nr == serial_nr))
-		return;
+	if (likely(bic->blkcg_serial_nr == serial_nr))
+		goto out;
 
 	/*
 	 * New cgroup for this process. Make sure it is linked to bfq internal
@@ -832,6 +846,8 @@ void bfq_bic_update_cgroup(struct bfq_io_cq *bic, struct bio *bio)
 	 */
 	blkg_path(bfqg_to_blkg(bfqg), bfqg->blkg_path, sizeof(bfqg->blkg_path));
 	bic->blkcg_serial_nr = serial_nr;
+out:
+	rcu_read_unlock();
 }
 
 /**
@@ -1145,9 +1161,10 @@ static int bfqg_print_rwstat(struct seq_file *sf, void *v)
 static u64 bfqg_prfill_rwstat_recursive(struct seq_file *sf,
 					struct blkg_policy_data *pd, int off)
 {
-	struct blkg_rwstat_sample sum;
+	struct blkg_rwstat sum = blkg_rwstat_recursive_sum(pd_to_blkg(pd),
+							   &blkcg_policy_bfq,
+							   off);
 
-	blkg_rwstat_recursive_sum(pd_to_blkg(pd), &blkcg_policy_bfq, off, &sum);
 	return __blkg_prfill_rwstat(sf, pd, &sum);
 }
 
@@ -1162,7 +1179,7 @@ static int bfqg_print_rwstat_recursive(struct seq_file *sf, void *v)
 #ifdef CONFIG_BFQ_CGROUP_DEBUG
 static int bfqg_print_stat(struct seq_file *sf, void *v)
 {
-	blkcg_print_blkgs(sf, css_to_blkcg(seq_css(sf)), blkg_prfill_stat,
+	blkcg_print_blkgs(sf, css_to_blkcg(seq_css(sf)), bfqg_prfill_stat,
 			  &blkcg_policy_bfq, seq_cft(sf)->private, false);
 	return 0;
 }
@@ -1219,13 +1236,13 @@ static int bfqg_print_stat_sectors(struct seq_file *sf, void *v)
 static u64 bfqg_prfill_sectors_recursive(struct seq_file *sf,
 					 struct blkg_policy_data *pd, int off)
 {
-	struct blkg_rwstat_sample tmp;
+	struct blkg_rwstat tmp = blkg_rwstat_recursive_sum(pd->blkg,
+					&blkcg_policy_bfq,
+					offsetof(struct bfq_group, stats.bytes));
+	u64 sum = atomic64_read(&tmp.aux_cnt[BLKG_RWSTAT_READ]) +
+		atomic64_read(&tmp.aux_cnt[BLKG_RWSTAT_WRITE]);
 
-	blkg_rwstat_recursive_sum(pd->blkg, &blkcg_policy_bfq,
-			offsetof(struct bfq_group, stats.bytes), &tmp);
-
-	return __blkg_prfill_u64(sf, pd,
-		(tmp.cnt[BLKG_RWSTAT_READ] + tmp.cnt[BLKG_RWSTAT_WRITE]) >> 9);
+	return __blkg_prfill_u64(sf, pd, sum >> 9);
 }
 
 static int bfqg_print_stat_sectors_recursive(struct seq_file *sf, void *v)
