@@ -231,6 +231,9 @@ struct qpnp_lcdb {
 
 	/* status parameters */
 	bool				lcdb_enabled;
+	/* Logical regulator state; both rails share one LCDB hardware block. */
+	bool				ldo_enabled;
+	bool				ncp_enabled;
 	bool				settings_saved;
 	bool				lcdb_sc_disable;
 	bool				voltage_step_ramp;
@@ -964,6 +967,71 @@ static int qpnp_lcdb_disable(struct qpnp_lcdb *lcdb)
 	return rc;
 }
 
+static bool *qpnp_lcdb_regulator_state(struct qpnp_lcdb *lcdb,
+					       enum lcdb_module type)
+{
+	switch (type) {
+	case LDO:
+		return &lcdb->ldo_enabled;
+	case NCP:
+		return &lcdb->ncp_enabled;
+	default:
+		return NULL;
+	}
+}
+
+static int qpnp_lcdb_regulator_enable_vote(struct qpnp_lcdb *lcdb,
+						 enum lcdb_module type)
+{
+	bool *enabled;
+	int rc = 0;
+
+	enabled = qpnp_lcdb_regulator_state(lcdb, type);
+	if (!enabled)
+		return -EINVAL;
+
+	mutex_lock(&lcdb->lcdb_mutex);
+	if (!lcdb->secure_mode)
+		rc = qpnp_lcdb_enable(lcdb);
+	if (!rc)
+		WRITE_ONCE(*enabled, true);
+	mutex_unlock(&lcdb->lcdb_mutex);
+
+	return rc;
+}
+
+static int qpnp_lcdb_regulator_disable_vote(struct qpnp_lcdb *lcdb,
+						  enum lcdb_module type)
+{
+	bool *enabled;
+	int rc = 0;
+
+	enabled = qpnp_lcdb_regulator_state(lcdb, type);
+	if (!enabled)
+		return -EINVAL;
+
+	mutex_lock(&lcdb->lcdb_mutex);
+	/* regulator_force_disable() can call this without a provider vote. */
+	if (!*enabled) {
+		if (!lcdb->secure_mode && !lcdb->ldo_enabled &&
+				!lcdb->ncp_enabled)
+			rc = qpnp_lcdb_disable(lcdb);
+		goto unlock;
+	}
+
+	WRITE_ONCE(*enabled, false);
+	if (!lcdb->secure_mode && !lcdb->ldo_enabled &&
+			!lcdb->ncp_enabled) {
+		rc = qpnp_lcdb_disable(lcdb);
+		if (rc < 0)
+			WRITE_ONCE(*enabled, true);
+	}
+
+unlock:
+	mutex_unlock(&lcdb->lcdb_mutex);
+	return rc;
+}
+
 #define LCDB_SC_RESET_CNT_DLY_US	1000000
 #define LCDB_SC_CNT_MAX			10
 static int qpnp_lcdb_handle_sc_event(struct qpnp_lcdb *lcdb)
@@ -1333,43 +1401,23 @@ static int qpnp_lcdb_set_soft_start(struct qpnp_lcdb *lcdb,
 
 static int qpnp_lcdb_ldo_regulator_enable(struct regulator_dev *rdev)
 {
-	int rc = 0;
 	struct qpnp_lcdb *lcdb  = rdev_get_drvdata(rdev);
 
-	if (lcdb->secure_mode)
-		return 0;
-
-	mutex_lock(&lcdb->lcdb_mutex);
-	rc = qpnp_lcdb_enable(lcdb);
-	if (rc < 0)
-		pr_err("Failed to enable lcdb rc=%d\n", rc);
-	mutex_unlock(&lcdb->lcdb_mutex);
-
-	return rc;
+	return qpnp_lcdb_regulator_enable_vote(lcdb, LDO);
 }
 
 static int qpnp_lcdb_ldo_regulator_disable(struct regulator_dev *rdev)
 {
-	int rc = 0;
 	struct qpnp_lcdb *lcdb  = rdev_get_drvdata(rdev);
 
-	if (lcdb->secure_mode)
-		return 0;
-
-	mutex_lock(&lcdb->lcdb_mutex);
-	rc = qpnp_lcdb_disable(lcdb);
-	if (rc < 0)
-		pr_err("Failed to disable lcdb rc=%d\n", rc);
-	mutex_unlock(&lcdb->lcdb_mutex);
-
-	return rc;
+	return qpnp_lcdb_regulator_disable_vote(lcdb, LDO);
 }
 
 static int qpnp_lcdb_ldo_regulator_is_enabled(struct regulator_dev *rdev)
 {
 	struct qpnp_lcdb *lcdb  = rdev_get_drvdata(rdev);
 
-	return lcdb->lcdb_enabled;
+	return READ_ONCE(lcdb->ldo_enabled);
 }
 
 static int qpnp_lcdb_ldo_regulator_set_voltage(struct regulator_dev *rdev,
@@ -1421,43 +1469,23 @@ static struct regulator_ops qpnp_lcdb_ldo_ops = {
 
 static int qpnp_lcdb_ncp_regulator_enable(struct regulator_dev *rdev)
 {
-	int rc = 0;
 	struct qpnp_lcdb *lcdb  = rdev_get_drvdata(rdev);
 
-	if (lcdb->secure_mode)
-		return 0;
-
-	mutex_lock(&lcdb->lcdb_mutex);
-	rc = qpnp_lcdb_enable(lcdb);
-	if (rc < 0)
-		pr_err("Failed to enable lcdb rc=%d\n", rc);
-	mutex_unlock(&lcdb->lcdb_mutex);
-
-	return rc;
+	return qpnp_lcdb_regulator_enable_vote(lcdb, NCP);
 }
 
 static int qpnp_lcdb_ncp_regulator_disable(struct regulator_dev *rdev)
 {
-	int rc = 0;
 	struct qpnp_lcdb *lcdb  = rdev_get_drvdata(rdev);
 
-	if (lcdb->secure_mode)
-		return 0;
-
-	mutex_lock(&lcdb->lcdb_mutex);
-	rc = qpnp_lcdb_disable(lcdb);
-	if (rc < 0)
-		pr_err("Failed to disable lcdb rc=%d\n", rc);
-	mutex_unlock(&lcdb->lcdb_mutex);
-
-	return rc;
+	return qpnp_lcdb_regulator_disable_vote(lcdb, NCP);
 }
 
 static int qpnp_lcdb_ncp_regulator_is_enabled(struct regulator_dev *rdev)
 {
 	struct qpnp_lcdb *lcdb  = rdev_get_drvdata(rdev);
 
-	return lcdb->lcdb_enabled;
+	return READ_ONCE(lcdb->ncp_enabled);
 }
 
 static int qpnp_lcdb_ncp_regulator_set_voltage(struct regulator_dev *rdev,
