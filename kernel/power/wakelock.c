@@ -135,7 +135,7 @@ static void wakelocks_gc(void)
 	if (++wakelocks_gc_count <= WL_GC_COUNT_MAX)
 		return;
 
-	schedule_work(&wakelock_work);
+	queue_work(system_power_efficient_wq, &wakelock_work);
 }
 #else /* !CONFIG_PM_WAKELOCKS_GC */
 static inline void wakelocks_lru_add(struct wakelock *wl) {}
