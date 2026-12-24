@@ -129,51 +129,11 @@ static ssize_t mem_sleep_show(struct kobject *kobj, struct kobj_attribute *attr,
 	return (s - buf);
 }
 
-static suspend_state_t decode_suspend_state(const char *buf, size_t n)
-{
-	suspend_state_t state;
-	char *p;
-	int len;
-
-	p = memchr(buf, '\n', n);
-	len = p ? p - buf : n;
-
-	for (state = PM_SUSPEND_MIN; state < PM_SUSPEND_MAX; state++) {
-		const char *label = mem_sleep_states[state];
-
-		if (label && len == strlen(label) && !strncmp(buf, label, len))
-			return state;
-	}
-
-	return PM_SUSPEND_ON;
-}
-
 static ssize_t mem_sleep_store(struct kobject *kobj, struct kobj_attribute *attr,
 			       const char *buf, size_t n)
 {
-	suspend_state_t state;
-	int error;
-
 	/* Don't allow userspace to select s2idle */
 	return n;
-	error = pm_autosleep_lock();
-	if (error)
-		return error;
-
-	if (pm_autosleep_state() > PM_SUSPEND_ON) {
-		error = -EBUSY;
-		goto out;
-	}
-
-	state = decode_suspend_state(buf, n);
-	if (state < PM_SUSPEND_MAX && state > PM_SUSPEND_ON)
-		mem_sleep_current = state;
-	else
-		error = -EINVAL;
-
- out:
-	pm_autosleep_unlock();
-	return error ? error : n;
 }
 
 power_attr(mem_sleep);
