@@ -1336,6 +1336,7 @@ send:
 
 	dev->stats.tx_packets++;
 	dev->stats.tx_bytes += skb->len;
+	netif_trans_update(dev);
 	ret = NETDEV_TX_OK;
 out:
 	if (atomic_read(&wwan_ptr->outstanding_pkts) == 0) {
@@ -1353,6 +1354,10 @@ static void ipa3_wwan_tx_timeout(struct net_device *dev)
 	if (atomic_read(&wwan_ptr->outstanding_pkts) != 0)
 		IPAWANERR("[%s] data stall in UL, %d outstanding\n",
 			dev->name, atomic_read(&wwan_ptr->outstanding_pkts));
+
+	dev->stats.tx_errors++;
+	netif_trans_update(dev);
+	netif_wake_queue(dev);
 }
 
 /**
