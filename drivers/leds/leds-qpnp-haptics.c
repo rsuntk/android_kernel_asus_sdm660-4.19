@@ -318,6 +318,7 @@ struct hap_chip {
 	spinlock_t			bus_lock;
 	struct mutex			play_lock;
 	struct mutex			param_lock;
+	struct mutex			mod_lock;
 	struct work_struct		haptics_work;
 	struct hrtimer			stop_timer;
 	struct hrtimer			auto_res_err_poll_timer;
@@ -678,8 +679,12 @@ static int qpnp_haptics_mod_enable(struct hap_chip *chip, bool enable)
 	u8 val;
 	int rc;
 
-	if (chip->module_en == enable)
+	mutex_lock(&chip->mod_lock);
+
+	if (chip->module_en == enable) {
+		mutex_unlock(&chip->mod_lock);
 		return 0;
+	}
 
 	if (!enable) {
 		if (!is_haptics_idle(chip))
@@ -688,10 +693,13 @@ static int qpnp_haptics_mod_enable(struct hap_chip *chip, bool enable)
 
 	val = enable ? HAP_EN_BIT : 0;
 	rc = qpnp_haptics_write_reg(chip, HAP_EN_CTL_REG(chip), &val, 1);
-	if (rc < 0)
+	if (rc < 0) {
+		mutex_unlock(&chip->mod_lock);
 		return rc;
+	}
 
 	chip->module_en = enable;
+	mutex_unlock(&chip->mod_lock);
 	return 0;
 }
 
@@ -845,10 +853,26 @@ static enum hrtimer_restart hap_auto_res_err_poll_timer(struct hrtimer *timer)
 	return HRTIMER_NORESTART;
 }
 
+static void qpnp_haptics_cancel_work_and_timers(struct hap_chip *chip)
+{
+	/*
+	 * Cancel the work first as it may arm the stop timer, then cancel the
+	 * timers, and finally drain work that a timer callback may have queued.
+	 * After this returns no work or timer can touch the hardware.
+	 */
+	cancel_work_sync(&chip->haptics_work);
+	hrtimer_cancel(&chip->stop_timer);
+	hrtimer_cancel(&chip->auto_res_err_poll_timer);
+	cancel_work_sync(&chip->haptics_work);
+}
+
 static int qpnp_haptics_suspend(struct device *dev)
 {
 	struct hap_chip *chip = dev_get_drvdata(dev);
 	int rc;
+
+	qpnp_haptics_cancel_work_and_timers(chip);
+	atomic_set(&chip->state, 0);
 
 	rc = qpnp_haptics_play(chip, false);
 	if (rc < 0)
@@ -1557,20 +1581,28 @@ static ssize_t qpnp_haptics_store_activate(struct device *dev,
 	if (chip->vmax_mv <= HAP_VMAX_MIN_MV && (val != 0))
 		return count;
 
-	if (val) {
-		hrtimer_cancel(&chip->stop_timer);
-		if (is_sw_lra_auto_resonance_control(chip))
-			hrtimer_cancel(&chip->auto_res_err_poll_timer);
-		cancel_work_sync(&chip->haptics_work);
+	qpnp_haptics_cancel_work_and_timers(chip);
 
+	if (val) {
 		atomic_set(&chip->state, 1);
 		schedule_work(&chip->haptics_work);
 	} else {
-		rc = qpnp_haptics_mod_enable(chip, false);
-		if (rc < 0) {
-			pr_err("Error in disabling module, rc=%d\n", rc);
-			return rc;
+		int disable_rc;
+
+		atomic_set(&chip->state, 0);
+
+		/* Clear the PLAY bit before disabling the module. */
+		rc = qpnp_haptics_play(chip, false);
+		if (rc < 0)
+			pr_err("Error in stopping haptics, rc=%d\n", rc);
+
+		disable_rc = qpnp_haptics_mod_enable(chip, false);
+		if (disable_rc < 0) {
+			pr_err("Error in disabling module, rc=%d\n", disable_rc);
+			return disable_rc;
 		}
+		if (rc < 0)
+			return rc;
 	}
 
 	return count;
@@ -2600,6 +2632,7 @@ static int qpnp_haptics_probe(struct platform_device *pdev)
 	spin_lock_init(&chip->bus_lock);
 	mutex_init(&chip->play_lock);
 	mutex_init(&chip->param_lock);
+	mutex_init(&chip->mod_lock);
 	INIT_WORK(&chip->haptics_work, qpnp_haptics_work);
 
 	rc = qpnp_haptics_config(chip);
@@ -2646,12 +2679,11 @@ sysfs_fail:
 		sysfs_remove_file(&chip->cdev.dev->kobj,
 				&qpnp_haptics_attrs[i].attr);
 register_fail:
-	cancel_work_sync(&chip->haptics_work);
-	hrtimer_cancel(&chip->auto_res_err_poll_timer);
-	hrtimer_cancel(&chip->stop_timer);
+	qpnp_haptics_cancel_work_and_timers(chip);
 fail:
 	mutex_destroy(&chip->play_lock);
 	mutex_destroy(&chip->param_lock);
+	mutex_destroy(&chip->mod_lock);
 	if (chip->pwm_data.pwm_dev)
 		pwm_put(chip->pwm_data.pwm_dev);
 	dev_set_drvdata(&pdev->dev, NULL);
@@ -2662,11 +2694,10 @@ static int qpnp_haptics_remove(struct platform_device *pdev)
 {
 	struct hap_chip *chip = dev_get_drvdata(&pdev->dev);
 
-	cancel_work_sync(&chip->haptics_work);
-	hrtimer_cancel(&chip->auto_res_err_poll_timer);
-	hrtimer_cancel(&chip->stop_timer);
+	qpnp_haptics_cancel_work_and_timers(chip);
 	mutex_destroy(&chip->play_lock);
 	mutex_destroy(&chip->param_lock);
+	mutex_destroy(&chip->mod_lock);
 	if (chip->pwm_data.pwm_dev)
 		pwm_put(chip->pwm_data.pwm_dev);
 	dev_set_drvdata(&pdev->dev, NULL);
@@ -2678,9 +2709,11 @@ static void qpnp_haptics_shutdown(struct platform_device *pdev)
 {
 	struct hap_chip *chip = dev_get_drvdata(&pdev->dev);
 
-	cancel_work_sync(&chip->haptics_work);
+	qpnp_haptics_cancel_work_and_timers(chip);
+	atomic_set(&chip->state, 0);
 
 	/* disable haptics */
+	qpnp_haptics_play(chip, false);
 	qpnp_haptics_mod_enable(chip, false);
 }
 
