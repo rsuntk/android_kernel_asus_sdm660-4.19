@@ -567,8 +567,7 @@ static int __init simple_lmk_proc_init(void)
 }
 late_initcall(simple_lmk_proc_init);
 
-/* Initialize Simple LMK when lmkd in Android writes to the minfree parameter */
-static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
+static int simple_lmk_start(void)
 {
 	static atomic_t init_done = ATOMIC_INIT(0);
 	struct task_struct *thread;
@@ -594,6 +593,24 @@ static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
 	BUG_ON(IS_ERR(thread));
 	BUG_ON(vmpressure_notifier_register(&vmpressure_notif));
 
+	return 0;
+}
+
+static int __init simple_lmk_boot_init(void)
+{
+	return simple_lmk_start();
+}
+late_initcall(simple_lmk_boot_init);
+
+/*
+ * Initialize Simple LMK when lmkd in Android writes to the minfree parameter.
+ * Newer lmkd releases no longer use the legacy in-kernel lowmemorykiller
+ * interface, so boot initialization above is what actually starts Simple LMK.
+ * Keep accepting the parameter for older lmkd releases.
+ */
+static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
+{
+	simple_lmk_start();
 	return 0;
 }
 
