@@ -567,14 +567,16 @@ static int __init simple_lmk_proc_init(void)
 }
 late_initcall(simple_lmk_proc_init);
 
-static int simple_lmk_start(void)
+static void simple_lmk_start(void)
 {
 	static atomic_t init_done = ATOMIC_INIT(0);
 	struct task_struct *thread;
 	struct sysinfo i;
 
-	if (atomic_cmpxchg(&init_done, 0, 1))
-		return 0;
+	if (atomic_cmpxchg(&init_done, 0, 1)) {
+		pr_warn("already initialized!\n");
+		return;
+	}
 
 	si_meminfo(&i);
 	if (i.totalram << (PAGE_SHIFT-10) > 4096ull * 1024) {
@@ -592,13 +594,13 @@ static int simple_lmk_start(void)
 	thread = kthread_run(simple_lmk_reclaim_thread, NULL, "simple_lmkd");
 	BUG_ON(IS_ERR(thread));
 	BUG_ON(vmpressure_notifier_register(&vmpressure_notif));
-
-	return 0;
 }
 
 static int __init simple_lmk_boot_init(void)
 {
-	return simple_lmk_start();
+	simple_lmk_start();
+	pr_info("late_initcall called!\n");
+	return 0;
 }
 late_initcall(simple_lmk_boot_init);
 
@@ -611,6 +613,7 @@ late_initcall(simple_lmk_boot_init);
 static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
 {
 	simple_lmk_start();
+	pr_info("called via module_param_cb!\n");
 	return 0;
 }
 
