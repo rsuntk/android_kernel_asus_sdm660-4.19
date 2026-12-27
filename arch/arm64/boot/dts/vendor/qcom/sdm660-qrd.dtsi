@@ -262,10 +262,6 @@
 	qcom,battery-thermal-coefficients = [9d 50 ff];
 };
 
-&pm660_haptics {
-	qcom,vmax-mv = <1800>;
-};
-
 &i2c_2 {
 	status = "ok";
 	smb1351_charger: smb1351-charger@1d {
