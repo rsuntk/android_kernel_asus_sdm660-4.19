@@ -68,7 +68,7 @@
 &pm660_haptics {
 	qcom,actuator-type = <1>;	/* ERM */
 	qcom,play-mode = "direct";
-	qcom,vmax-mv = <2500>;
+	qcom,vmax-mv = <3200>;
 	qcom,ilim-ma = <800>;
 	qcom,sc-dbc-cycles = <8>;
 	qcom,wave-play-rate-us = <6667>;
