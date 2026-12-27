@@ -2394,6 +2394,7 @@ static int qpnp_haptics_parse_dt(struct hap_chip *chip)
 	rc = of_property_read_u32(node, "qcom,vmax-mv", &temp);
 	if (!rc) {
 		chip->vmax_mv = temp;
+		pr_info("%s: qcom,vmax-mv: %d mV\n", __func__, temp);
 	} else if (rc != -EINVAL) {
 		pr_err("Unable to read Vmax rc=%d\n", rc);
 		return rc;
