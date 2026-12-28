@@ -723,7 +723,7 @@ KBUILD_CFLAGS	+= $(call cc-disable-warning, address-of-packed-member)
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 KBUILD_CFLAGS   += -Os
 else
-KBUILD_CFLAGS   += -O2
+KBUILD_CFLAGS   += -O2 $(call cc-option,-march=armv8-a+crc+crypto) $(call cc-option,-mtune=cortex-a73)
 endif
 
 ifdef CONFIG_CC_WERROR
