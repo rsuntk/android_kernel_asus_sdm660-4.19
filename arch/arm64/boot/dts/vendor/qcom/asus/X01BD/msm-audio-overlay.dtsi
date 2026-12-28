@@ -15,10 +15,6 @@
 	qcom,msm-mi2s-tx-lines = <2>; /* Line 1 TX */
 };
 
-&tasha_snd {
-	status = "ok";
-};
-
 &int_codec {
 	/delete-property/ qcom,msm-micbias2-ext-cap;
 	/delete-property/ qcom,audio-routing;
