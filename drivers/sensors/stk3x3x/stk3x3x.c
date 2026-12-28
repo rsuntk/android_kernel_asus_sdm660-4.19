@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *  stk3x3x.c - Linux kernel modules for sensortek stk301x, stk321x, stk331x
  *  , and stk3410 proximity/ambient light sensor
@@ -24,35 +25,21 @@
 #include <linux/slab.h>
 #include <linux/i2c.h>
 #include <linux/mutex.h>
-#include <linux/kdev_t.h>
 #include <linux/fs.h>
 #include <linux/input.h>
 #include <linux/workqueue.h>
 #include <linux/irq.h>
 #include <linux/delay.h>
 #include <linux/sched.h>
-#include <linux/kthread.h>
 #include <linux/printk.h>
 #include <linux/errno.h>
 #include <linux/pm_wakeup.h>
 #include <linux/interrupt.h>
 #include <linux/gpio.h>
-#include <linux/fs.h>
 #include <linux/uaccess.h>
-#ifdef CONFIG_OF
 #include <linux/of_gpio.h>
-#endif
-
-#ifndef DEBUG
-#ifdef pr_info
-#undef pr_info
-#define pr_info(fmt, ...) no_printk(KERN_INFO fmt, ##__VA_ARGS__)
-#endif
-#ifdef pr_debug
-#undef pr_debug
-#define pr_debug(fmt, ...) no_printk(KERN_DEBUG fmt, ##__VA_ARGS__)
-#endif
-#endif
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 
 #define DRIVER_VERSION "3.11.0"
 
@@ -66,17 +53,15 @@
 #define CTTRACKING
 #define QUALCOMM_PLATFORM
 
-#ifdef QUALCOMM_PLATFORM
 #include <linux/sensors.h>
 #include <linux/regulator/consumer.h>
 #define STK_QUALCOMM_POWER_CTRL
-#endif
 
 #include "stk3x3x.h"
 
 extern char mdss_mdp_panel[256];
 bool lcm_flags = 0;
-bool hq_suspend_flags = 1;
+static bool hq_suspend_flags = 1;
 
 #define STK_STATE_REG 0x00
 #define STK_PSCTRL_REG 0x01
@@ -202,20 +187,16 @@ bool hq_suspend_flags = 1;
 /* misc define */
 #define MIN_ALS_POLL_DELAY_NS 60000000
 
-#ifdef STK_TUNE0
 #define STK_MAX_MIN_DIFF 230
 #define STK_LT_N_CT 80
 #define STK_HT_N_CT 230
-#endif /* #ifdef STK_TUNE0 */
 
-#ifdef CTTRACKING
 #define STK_H_PS 3000
 #define STK_H_HT 800
 #define STK_H_LT 500
-#endif
 
-bool ps_status_flag = 0;
-bool call_status_flag = 0;
+static bool ps_status_flag = 0;
+static bool call_status_flag = 0;
 module_param(call_status_flag, bool, 0660);
 MODULE_PARM_DESC(call_status_flag, "Judgment call status");
 
@@ -227,20 +208,14 @@ MODULE_PARM_DESC(call_status_flag, "Judgment call status");
 #define STK_IRC_ALS_CORREC_A 211
 
 #define DEVICE_NAME "stk_ps"
-#ifdef QUALCOMM_PLATFORM
 #define ALS_NAME "stk3x3x-light"
-#else
-#define ALS_NAME "lightsensor-level"
-#endif
 #define PS_NAME "stk3x3x-proximity"
 
-#ifdef STK_QUALCOMM_POWER_CTRL
 /* POWER SUPPLY VOLTAGE RANGE */
 #define STK3X3X_VDD_MIN_UV 2000000
 #define STK3X3X_VDD_MAX_UV 3300000
 #define STK3X3X_VIO_MIN_UV 1750000
 #define STK3X3X_VIO_MAX_UV 1950000
-#endif
 
 #define STK3331_PID 0x53
 #define STK3332_PID 0x52
@@ -250,8 +225,6 @@ MODULE_PARM_DESC(call_status_flag, "Judgment call status");
 
 #define STK3230_PID 0x59
 #define STK3232_PID 0x5A
-
-#ifdef QUALCOMM_PLATFORM
 
 static struct sensors_classdev sensors_light_cdev = {
 	.name = "stk3x3x-light",
@@ -288,68 +261,13 @@ static struct sensors_classdev sensors_proximity_cdev = {
 	.sensors_enable = NULL,
 	.sensors_poll_delay = NULL,
 };
-#endif
-
-#ifdef SPREADTRUM_PLATFORM
-extern int sprd_3rdparty_gpio_pls_irq;
-
-static struct stk3x3x_platform_data stk3x3x_pfdata = {
-	.state_reg = 0x0, /* disable all */
-	.psctrl_reg = 0x31, /* ps_persistance=1, ps_gain=64X, PS_IT=0.391ms */
-	.alsctrl_reg = 0x39, /* als_persistance=1, als_gain=64X, ALS_IT=100ms */
-	.ledctrl_reg = 0x60, /* 100mA IRDR, 64/64 LED duty */
-	.wait_reg = 0xF, /* 100 ms */
-	.ps_thd_h = 1700,
-	.ps_thd_l = 1500,
-	.int_pin = sprd_3rdparty_gpio_pls_irq,
-	.transmittance = 500,
-};
-#endif
-
-#ifdef STK_ALS_FIR
-#define STK_FIR_LEN 2
-#define MAX_FIR_LEN 32
-
-struct data_filter {
-	u16 raw[MAX_FIR_LEN];
-	int sum;
-	int number;
-	int idx;
-};
-#endif
-
-#ifdef STK_GES
-union stk_ges_operation {
-	uint8_t ops[4];
-	struct {
-		uint8_t rw_len_retry;
-		uint8_t reg;
-		uint8_t reg_value_retry_crit;
-		uint8_t sleep_10ns;
-	} action;
-};
-
-union stk_ges_operation stk_ges_op[10] = {
-	{ .ops = { 0xc1, 0x24, 0, 0 } }, { .ops = { 0, 0, 0, 0 } },
-	{ .ops = { 0, 0, 0, 0 } },	 { .ops = { 0, 0, 0, 0 } },
-	{ .ops = { 0, 0, 0, 0 } },	 { .ops = { 0, 0, 0, 0 } },
-	{ .ops = { 0, 0, 0, 0 } },	 { .ops = { 0, 0, 0, 0 } },
-	{ .ops = { 0, 0, 0, 0 } },	 { .ops = { 0, 0, 0, 0 } }
-};
-#endif
 
 struct stk3x3x_data {
 	struct i2c_client *client;
 	struct stk3x3x_platform_data *pdata;
-#ifdef QUALCOMM_PLATFORM
 	struct sensors_classdev als_cdev;
 	struct sensors_classdev ps_cdev;
-#endif
-#if (!defined(STK_POLL_PS) || !defined(STK_POLL_ALS))
 	int32_t irq;
-	struct work_struct stk_work;
-	struct workqueue_struct *stk_wq;
-#endif
 	uint16_t ir_code;
 	uint16_t als_correct_factor;
 	uint8_t alsctrl_reg;
@@ -359,27 +277,15 @@ struct stk3x3x_data {
 	int int_pin;
 	uint8_t wait_reg;
 	uint8_t int_reg;
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	//struct early_suspend stk_early_suspend;
-#endif
 	uint16_t ps_thd_h;
 	uint16_t ps_thd_l;
-#ifdef CALI_PS_EVERY_TIME
 	uint16_t ps_high_thd_boot;
 	uint16_t ps_low_thd_boot;
-#endif
 	struct mutex io_lock;
 	struct input_dev *ps_input_dev;
 	int32_t ps_distance_last;
 	bool ps_enabled;
 	bool re_enable_ps;
-	struct wakeup_source *ps_wakelock;
-#ifdef STK_POLL_PS
-	struct hrtimer ps_timer;
-	struct work_struct stk_ps_work;
-	struct workqueue_struct *stk_ps_wq;
-	struct wakeup_source *ps_nosuspend_wl;
-#endif
 	struct input_dev *als_input_dev;
 	int32_t als_lux_last;
 	uint32_t als_transmittance;
@@ -387,13 +293,10 @@ struct stk3x3x_data {
 	bool re_enable_als;
 	ktime_t ps_poll_delay;
 	ktime_t als_poll_delay;
-#ifdef STK_POLL_ALS
 	struct work_struct stk_als_work;
 	struct hrtimer als_timer;
 	struct workqueue_struct *stk_als_wq;
-#endif
 	bool first_boot;
-#ifdef STK_TUNE0
 	uint16_t psa;
 	uint16_t psi;
 	uint16_t psi_set;
@@ -407,45 +310,20 @@ struct stk3x3x_data {
 	int stk_max_min_diff;
 	int stk_lt_n_ct;
 	int stk_ht_n_ct;
-#endif
-#ifdef CTTRACKING
 	bool ps_thd_update;
 	bool skin_near;
-#endif
-#ifdef STK_ALS_FIR
-	struct data_filter fir;
-	atomic_t firlength;
-#endif
 	atomic_t recv_reg;
 
-#ifdef STK_GES
-	struct input_dev *ges_input_dev;
-	int ges_enabled;
-	int re_enable_ges;
-	atomic_t gesture2;
-#endif
-#ifdef STK_QUALCOMM_POWER_CTRL
 	struct regulator *vdd;
 	struct regulator *vio;
 	bool power_enabled;
-#endif
 	uint8_t pid;
 	uint32_t als_code_last;
 	uint32_t c_code_last;
 	bool als_en_hal;
 	uint32_t ps_code_last;
 	uint8_t boot_cali;
-	struct pinctrl *ps_pinctrl;
 };
-
-#if (!defined(CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD))
-static uint32_t lux_threshold_table[] = {
-	3, 10, 40, 65, 145, 300, 550, 930, 1250, 1700,
-};
-
-#define LUX_THD_TABLE_SIZE (sizeof(lux_threshold_table) / sizeof(uint32_t) + 1)
-static uint16_t code_threshold_table[LUX_THD_TABLE_SIZE + 1];
-#endif
 
 static int32_t stk3x3x_enable_ps(struct stk3x3x_data *ps_data, uint8_t enable,
 				 uint8_t validate_reg);
@@ -459,18 +337,11 @@ static int32_t stk3x3x_set_als_thd_l(struct stk3x3x_data *ps_data,
 static int32_t stk3x3x_set_als_thd_h(struct stk3x3x_data *ps_data,
 				     uint16_t thd_h);
 static int32_t stk3x3x_get_offset(struct stk3x3x_data *ps_data, int16_t ct);
-#ifdef STK_TUNE0
 static void stk_ps_int_handle(struct stk3x3x_data *ps_data, uint32_t ps_reading,
 			      int32_t nf_state);
 static int stk_ps_tune_zero_func_fae(struct stk3x3x_data *ps_data);
-#endif
-#ifdef STK_CHK_REG
-static int stk3x3x_validate_n_handle(struct i2c_client *client);
-#endif
 static int stk_ps_val(struct stk3x3x_data *ps_data);
-#ifdef STK_QUALCOMM_POWER_CTRL
 static int stk3x3x_device_ctl(struct stk3x3x_data *ps_data, bool enable);
-#endif
 
 static int stk3x3x_i2c_read_data(struct i2c_client *client,
 				 unsigned char command, int length,
@@ -569,7 +440,7 @@ static int stk3x3x_i2c_smbus_write_byte_data(struct i2c_client *client,
 	return stk3x3x_i2c_write_data(client, command, 1, &value);
 }
 
-uint32_t stk_alscode2lux(struct stk3x3x_data *ps_data, uint32_t alscode)
+static uint32_t stk_alscode2lux(struct stk3x3x_data *ps_data, uint32_t alscode)
 {
 	alscode += ((alscode << 7) + (alscode << 3) + (alscode >> 1));
 	alscode <<= 3;
@@ -577,7 +448,7 @@ uint32_t stk_alscode2lux(struct stk3x3x_data *ps_data, uint32_t alscode)
 	return alscode;
 }
 
-uint32_t stk_lux2alscode(struct stk3x3x_data *ps_data, uint32_t lux)
+static uint32_t stk_lux2alscode(struct stk3x3x_data *ps_data, uint32_t lux)
 {
 	lux *= ps_data->als_transmittance;
 	lux /= 1100;
@@ -587,40 +458,7 @@ uint32_t stk_lux2alscode(struct stk3x3x_data *ps_data, uint32_t lux)
 	return lux;
 }
 
-#ifndef CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD
-static void stk_init_code_threshold_table(struct stk3x3x_data *ps_data)
-{
-	uint32_t i, j;
-	uint32_t alscode;
-
-	code_threshold_table[0] = 0;
-#ifdef STK_DEBUG_PRINTF
-	pr_debug("alscode[0]=%d\n", 0);
-#endif
-	for (i = 1, j = 0; i < LUX_THD_TABLE_SIZE; i++, j++) {
-		alscode = stk_lux2alscode(ps_data, lux_threshold_table[j]);
-		pr_debug("alscode[%d]=%d\n", i, alscode);
-		code_threshold_table[i] = (uint16_t)(alscode);
-	}
-
-	code_threshold_table[i] = 0xffff;
-	pr_debug("alscode[%d]=%d\n", i, alscode);
-}
-
-static uint32_t stk_get_lux_interval_index(uint16_t alscode)
-{
-	uint32_t i;
-	for (i = 1; i <= LUX_THD_TABLE_SIZE; i++) {
-		if ((alscode >= code_threshold_table[i - 1]) &&
-		    (alscode < code_threshold_table[i])) {
-			return i;
-		}
-	}
-
-	return LUX_THD_TABLE_SIZE;
-}
-#else
-void stk_als_set_new_thd(struct stk3x3x_data *ps_data, uint16_t alscode)
+static void stk_als_set_new_thd(struct stk3x3x_data *ps_data, uint16_t alscode)
 {
 	int32_t high_thd, low_thd;
 
@@ -634,7 +472,6 @@ void stk_als_set_new_thd(struct stk3x3x_data *ps_data, uint16_t alscode)
 	stk3x3x_set_als_thd_h(ps_data, (uint16_t)high_thd);
 	stk3x3x_set_als_thd_l(ps_data, (uint16_t)low_thd);
 }
-#endif // CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD
 
 static void stk3x3x_proc_plat_data(struct stk3x3x_data *ps_data,
 				   struct stk3x3x_platform_data *plat_data)
@@ -643,9 +480,6 @@ static void stk3x3x_proc_plat_data(struct stk3x3x_data *ps_data,
 
 	ps_data->state_reg = plat_data->state_reg;
 	ps_data->psctrl_reg = 0xB1; //plat_data->psctrl_reg;
-#ifdef STK_POLL_PS
-	ps_data->psctrl_reg &= 0x3F;
-#endif
 	ps_data->alsctrl_reg = 0x71; //plat_data->alsctrl_reg;
 
 	ps_data->wait_reg = plat_data->wait_reg;
@@ -664,16 +498,10 @@ static void stk3x3x_proc_plat_data(struct stk3x3x_data *ps_data,
 		ps_data->ps_thd_h = plat_data->ps_thd_h;
 		ps_data->ps_thd_l = plat_data->ps_thd_l;
 	}
-#ifdef CALI_PS_EVERY_TIME
 	ps_data->ps_high_thd_boot = plat_data->ps_thd_h;
 	ps_data->ps_low_thd_boot = plat_data->ps_thd_l;
-#endif
 	w_reg = 0;
-#ifndef STK_POLL_PS
 	w_reg |= STK_INT_PS_MODE;
-#else
-	w_reg |= 0x01;
-#endif
 
 #if (!defined(STK_POLL_ALS) && (STK_INT_PS_MODE != 0x02) &&                    \
      (STK_INT_PS_MODE != 0x03))
@@ -718,18 +546,14 @@ static int32_t stk3x3x_init_all_reg(struct stk3x3x_data *ps_data)
 		return ret;
 	}
 
-#ifdef STK_TUNE0
 	ps_data->psa = 0x0;
 	ps_data->psi = 0xFFFF;
-#endif
 
 	if (strstr(mdss_mdp_panel, "hx83112a")) {
 		lcm_flags = 1;
 	}
 
-#ifdef CTTRACKING
 	ps_data->ps_thd_update = false;
-#endif
 
 	stk3x3x_set_ps_thd_h(ps_data, ps_data->ps_thd_h);
 	stk3x3x_set_ps_thd_l(ps_data, ps_data->ps_thd_l);
@@ -923,11 +747,9 @@ static void stk_ps_report(struct stk3x3x_data *ps_data, int nf)
 {
 	ps_data->ps_distance_last = nf;
 	input_report_abs(ps_data->ps_input_dev, ABS_DISTANCE, nf);
-#ifdef QUALCOMM_PLATFORM
 	input_event(ps_data->ps_input_dev, EV_SYN, SYN_REPORT, 0);
-#endif
 	input_sync(ps_data->ps_input_dev);
-	__pm_wakeup_event(ps_data->ps_wakelock, 3 * HZ);
+	pm_wakeup_event(&ps_data->client->dev, 3000);
 }
 
 static void stk_als_report(struct stk3x3x_data *ps_data, int als)
@@ -947,41 +769,22 @@ static int32_t stk3x3x_enable_ps(struct stk3x3x_data *ps_data, uint8_t enable,
 	int32_t ret;
 	uint8_t w_state_reg;
 	uint8_t curr_ps_enable;
-	uint32_t reading;
+	int32_t reading;
 	int32_t near_far_state;
 
 	if (!enable)
 		ps_status_flag = 0;
 
-#ifdef STK_QUALCOMM_POWER_CTRL
 	if (enable) {
 		ret = stk3x3x_device_ctl(ps_data, enable);
 		if (ret)
 			return ret;
 	}
-#endif
-
-#ifdef STK_CHK_REG
-	if (validate_reg) {
-		ret = stk3x3x_validate_n_handle(ps_data->client);
-		if (ret < 0)
-			pr_err("stk3x3x_validate_n_handle fail: %d\n",
-			       ret);
-	}
-#endif /* #ifdef STK_CHK_REG */
 
 	curr_ps_enable = ps_data->ps_enabled ? 1 : 0;
 	if (curr_ps_enable == enable)
 		return 0;
 
-#ifdef STK_TUNE0
-#ifndef CTTRACKING
-	if (!(ps_data->psi_set) && !enable) {
-		hrtimer_cancel(&ps_data->ps_tune0_timer);
-		cancel_work_sync(&ps_data->stk_ps_tune0_work);
-	}
-#endif
-#endif
 	if (ps_data->first_boot == true) {
 		ps_data->first_boot = false;
 	}
@@ -1013,33 +816,14 @@ static int32_t stk3x3x_enable_ps(struct stk3x3x_data *ps_data, uint8_t enable,
 	ps_data->state_reg = w_state_reg;
 
 	if (enable) {
-#ifdef STK_TUNE0
-#ifdef CTTRACKING
 		ps_data->ps_thd_update = false;
 		ps_data->skin_near = true;
-#endif
-#ifdef CALI_PS_EVERY_TIME
 		ps_data->psi_set = 0;
 		ps_data->psa = 0;
 		ps_data->psi = 0xFFFF;
 		hrtimer_start(&ps_data->ps_tune0_timer, ps_data->ps_tune0_delay,
 			      HRTIMER_MODE_REL);
-#else
-		if (!(ps_data->psi_set))
-			hrtimer_start(&ps_data->ps_tune0_timer,
-				      ps_data->ps_tune0_delay,
-				      HRTIMER_MODE_REL);
-#endif /* #ifdef CALI_PS_EVERY_TIME */
-#endif
 
-#ifdef STK_CHK_REG
-		if (!validate_reg) {
-			reading = stk3x3x_get_ps_reading(ps_data);
-			stk_ps_report(ps_data, 1);
-			pr_debug("%s: force report ps input event=1, ps code = %d\n",
-			       __func__, reading);
-		} else
-#endif /* #ifdef STK_CHK_REG */
 		{
 			usleep_range(4000, 5000);
 			reading = stk3x3x_get_ps_reading(ps_data);
@@ -1053,37 +837,16 @@ static int32_t stk3x3x_enable_ps(struct stk3x3x_data *ps_data, uint8_t enable,
 			pr_debug("%s: ps input event=%d, ps=%d\n",
 			       __func__, near_far_state, reading);
 		}
-#ifdef STK_POLL_PS
-		hrtimer_start(&ps_data->ps_timer, ps_data->ps_poll_delay,
-			      HRTIMER_MODE_REL);
-		ps_data->ps_distance_last = -1;
-#endif
-#ifndef STK_POLL_PS
-#ifndef STK_POLL_ALS
-		if (!(ps_data->als_enabled))
-#endif /* #ifndef STK_POLL_ALS	*/
 			enable_irq(ps_data->irq);
-#endif /* #ifndef STK_POLL_PS */
 		ps_data->ps_enabled = true;
 	} else {
-#ifdef CTTRACKING
 		hrtimer_cancel(&ps_data->ps_tune0_timer);
-#endif
-#ifdef STK_POLL_PS
-		hrtimer_cancel(&ps_data->ps_timer);
-		cancel_work_sync(&ps_data->stk_ps_work);
-#else
-#ifndef STK_POLL_ALS
-		if (!(ps_data->als_enabled))
-#endif
+		cancel_work_sync(&ps_data->stk_ps_tune0_work);
 			disable_irq(ps_data->irq);
-#endif
 		ps_data->ps_enabled = false;
-#ifdef STK_QUALCOMM_POWER_CTRL
 		ret = stk3x3x_device_ctl(ps_data, enable);
 		if (ret)
 			return ret;
-#endif
 	}
 	return ret;
 }
@@ -1096,20 +859,11 @@ static int32_t stk3x3x_enable_als(struct stk3x3x_data *ps_data, uint8_t enable)
 
 	if (curr_als_enable == enable)
 		return 0;
-#ifdef STK_QUALCOMM_POWER_CTRL
 	if (enable) {
 		ret = stk3x3x_device_ctl(ps_data, enable);
 		if (ret)
 			return ret;
 	}
-#endif
-#ifndef STK_POLL_ALS
-
-	if (enable) {
-		stk3x3x_set_als_thd_h(ps_data, 0x0000);
-		stk3x3x_set_als_thd_l(ps_data, 0xFFFF);
-	}
-#endif
 
 	ret = stk3x3x_get_state(ps_data);
 	if (ret < 0)
@@ -1130,31 +884,15 @@ static int32_t stk3x3x_enable_als(struct stk3x3x_data *ps_data, uint8_t enable)
 
 	if (enable) {
 		ps_data->als_enabled = true;
-#ifdef STK_POLL_ALS
 		hrtimer_start(&ps_data->als_timer, ps_data->als_poll_delay,
 			      HRTIMER_MODE_REL);
-#else
-#ifndef STK_POLL_PS
-		if (!(ps_data->ps_enabled))
-#endif
-			enable_irq(ps_data->irq);
-#endif
 	} else {
 		ps_data->als_enabled = false;
-#ifdef STK_POLL_ALS
 		hrtimer_cancel(&ps_data->als_timer);
 		cancel_work_sync(&ps_data->stk_als_work);
-#else
-#ifndef STK_POLL_PS
-		if (!(ps_data->ps_enabled))
-#endif
-			disable_irq(ps_data->irq);
-#endif
-#ifdef STK_QUALCOMM_POWER_CTRL
 		ret = stk3x3x_device_ctl(ps_data, enable);
 		if (ret)
 			return ret;
-#endif
 	}
 	return ret;
 }
@@ -1162,10 +900,6 @@ static int32_t stk3x3x_enable_als(struct stk3x3x_data *ps_data, uint8_t enable)
 static int32_t stk3x3x_get_als_reading(struct stk3x3x_data *ps_data)
 {
 	int32_t als_data;
-#ifdef STK_ALS_FIR
-	int index;
-	int firlen = atomic_read(&ps_data->firlength);
-#endif
 	unsigned char value[2];
 	int ret;
 
@@ -1201,135 +935,18 @@ static int32_t stk3x3x_get_als_reading(struct stk3x3x_data *ps_data)
 
 	ps_data->als_code_last = als_data;
 
-#ifdef STK_ALS_FIR
-	if (ps_data->fir.number < firlen) {
-		ps_data->fir.raw[ps_data->fir.number] = als_data;
-		ps_data->fir.sum += als_data;
-		ps_data->fir.number++;
-		ps_data->fir.idx++;
-	} else {
-		index = ps_data->fir.idx % firlen;
-		ps_data->fir.sum -= ps_data->fir.raw[index];
-		ps_data->fir.raw[index] = als_data;
-		ps_data->fir.sum += als_data;
-		ps_data->fir.idx++;
-		als_data = ps_data->fir.sum / firlen;
-	}
-#endif
-
 	return als_data;
 }
-
-#ifdef STK_CHK_REG
-static int stk3x3x_chk_reg_valid(struct stk3x3x_data *ps_data)
-{
-	unsigned char value[9];
-	int err;
-
-	err = stk3x3x_i2c_read_data(ps_data->client, STK_PSCTRL_REG, 9,
-				    &value[0]);
-	if (err < 0) {
-		pr_err("%s: fail, ret=%d\n", __func__, err);
-		return err;
-	}
-
-	if (value[0] != ps_data->psctrl_reg) {
-		pr_err("%s: invalid reg 0x01=0x%2x\n", __func__,
-		       value[0]);
-		return 0xFF;
-	}
-	if (value[2] != ps_data->ledctrl_reg) {
-		pr_err("%s: invalid reg 0x03=0x%2x\n", __func__,
-		       value[2]);
-		return 0xFF;
-	}
-	if (value[3] != ps_data->int_reg) {
-		pr_err("%s: invalid reg 0x04=0x%2x\n", __func__,
-		       value[3]);
-		return 0xFF;
-	}
-	if (value[4] != ps_data->wait_reg) {
-		pr_err("%s: invalid reg 0x05=0x%2x\n", __func__,
-		       value[4]);
-		return 0xFF;
-	}
-	if (value[5] != ((ps_data->ps_thd_h & 0xFF00) >> 8)) {
-		pr_err("%s: invalid reg 0x06=0x%2x\n", __func__,
-		       value[5]);
-		return 0xFF;
-	}
-	if (value[6] != (ps_data->ps_thd_h & 0x00FF)) {
-		pr_err("%s: invalid reg 0x07=0x%2x\n", __func__,
-		       value[6]);
-		return 0xFF;
-	}
-	if (value[7] != ((ps_data->ps_thd_l & 0xFF00) >> 8)) {
-		pr_err("%s: invalid reg 0x08=0x%2x\n", __func__,
-		       value[7]);
-		return 0xFF;
-	}
-	if (value[8] != (ps_data->ps_thd_l & 0x00FF)) {
-		pr_err("%s: invalid reg 0x09=0x%2x\n", __func__,
-		       value[8]);
-		return 0xFF;
-	}
-
-	return 0;
-}
-
-static int stk3x3x_validate_n_handle(struct i2c_client *client)
-{
-	struct stk3x3x_data *ps_data = i2c_get_clientdata(client);
-	int err;
-
-	err = stk3x3x_chk_reg_valid(ps_data);
-	if (err < 0) {
-		pr_err("stk3x3x_chk_reg_valid fail: %d\n", err);
-		return err;
-	}
-
-	if (err == 0xFF) {
-		pr_err("%s: Re-init chip\n", __func__);
-		err = stk3x3x_software_reset(ps_data);
-		if (err < 0)
-			return err;
-		err = stk3x3x_init_all_reg(ps_data);
-		if (err < 0)
-			return err;
-
-		stk3x3x_set_ps_thd_h(ps_data, ps_data->ps_thd_h);
-		stk3x3x_set_ps_thd_l(ps_data, ps_data->ps_thd_l);
-#ifdef STK_ALS_FIR
-		memset(&ps_data->fir, 0x00, sizeof(ps_data->fir));
-#endif
-		return 0xFF;
-	}
-	return 0;
-}
-#endif /* #ifdef STK_CHK_REG */
 
 static ssize_t stk_als_code_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	struct stk3x3x_data *ps_data = dev_get_drvdata(dev);
 	int32_t reading;
-#ifdef STK_POLL_ALS
 	reading = ps_data->als_code_last;
-#else
-	unsigned char value[2];
-	int ret;
-	ret = stk3x3x_i2c_read_data(ps_data->client, STK_DATA1_ALS_REG, 2,
-				    &value[0]);
-	if (ret < 0) {
-		pr_err("%s fail, ret=0x%x", __func__, ret);
-		return ret;
-	}
-	reading = (value[0] << 8) | value[1];
-#endif
 	return scnprintf(buf, PAGE_SIZE, "%d\n", reading);
 }
 
-#ifdef QUALCOMM_PLATFORM
 static int stk_als_enable_set(struct sensors_classdev *sensors_cdev,
 			      unsigned int enabled)
 {
@@ -1345,7 +962,6 @@ static int stk_als_enable_set(struct sensors_classdev *sensors_cdev,
 		return err;
 	return 0;
 }
-#endif
 
 static ssize_t stk_als_enable_show(struct device *dev,
 				   struct device_attribute *attr, char *buf)
@@ -1373,7 +989,7 @@ static ssize_t stk_als_enable_store(struct device *dev,
 	else if (sysfs_streq(buf, "0"))
 		en = 0;
 	else {
-		pr_err("%s: invalid value: %s\n", __func__, *buf);
+		pr_err("%s: invalid value: %s\n", __func__, buf);
 		return -EINVAL;
 	}
 
@@ -1486,57 +1102,11 @@ static ssize_t stk_als_delay_store(struct device *dev,
 		dev_err(dev, "%s:kstrtoull failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
-#ifdef STK_DEBUG_PRINTF
-	dev_dbg(dev, "%s: set als poll delay=%lld\n", __func__, value);
-#endif
 	ret = stk_als_poll_delay_set(&als_data->als_cdev, value);
 	if (ret < 0)
 		return ret;
 	return size;
 }
-
-#ifdef STK_ALS_FIR
-static ssize_t stk_als_firlen_show(struct device *dev,
-				   struct device_attribute *attr, char *buf)
-{
-	struct stk3x3x_data *ps_data = dev_get_drvdata(dev);
-	int len = atomic_read(&ps_data->firlength);
-
-	pr_debug("%s: len = %2d, idx = %2d\n", __func__, len,
-	       ps_data->fir.idx);
-	pr_debug("%s: sum = %5d, ave = %5d\n", __func__,
-	       ps_data->fir.sum, ps_data->fir.sum / len);
-
-	return scnprintf(buf, PAGE_SIZE, "%d\n", len);
-}
-
-static ssize_t stk_als_firlen_store(struct device *dev,
-				    struct device_attribute *attr,
-				    const char *buf, size_t size)
-{
-	uint64_t value = 0;
-	int ret;
-	struct stk3x3x_data *ps_data = dev_get_drvdata(dev);
-	ret = kstrtoull(buf, 10, &value);
-	if (ret < 0) {
-		pr_err("%s:kstrtoull failed, ret=0x%x\n", __func__,
-		       ret);
-		return ret;
-	}
-
-	if (value > MAX_FIR_LEN) {
-		pr_err("%s: firlen exceed maximum filter length\n",
-		       __func__);
-	} else if (value < 1) {
-		atomic_set(&ps_data->firlength, 1);
-		memset(&ps_data->fir, 0x00, sizeof(ps_data->fir));
-	} else {
-		atomic_set(&ps_data->firlength, value);
-		memset(&ps_data->fir, 0x00, sizeof(ps_data->fir));
-	}
-	return size;
-}
-#endif /* #ifdef STK_ALS_FIR */
 
 static ssize_t stk_ps_code_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
@@ -1549,7 +1119,6 @@ static ssize_t stk_ps_code_show(struct device *dev,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", reading);
 }
 
-#ifdef QUALCOMM_PLATFORM
 static int stk_ps_enable_set(struct sensors_classdev *sensors_cdev,
 			     unsigned int enabled)
 {
@@ -1565,7 +1134,6 @@ static int stk_ps_enable_set(struct sensors_classdev *sensors_cdev,
 		return err;
 	return 0;
 }
-#endif
 
 static ssize_t stk_ps_enable_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
@@ -1697,9 +1265,6 @@ static ssize_t stk_ps_delay_store(struct device *dev,
 		dev_err(dev, "%s:kstrtoull failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
-#ifdef STK_DEBUG_PRINTF
-	dev_dbg(dev, "%s: set ps poll delay=%lld\n", __func__, value);
-#endif
 	ret = stk_ps_poll_delay_set(&ps_data->ps_cdev, value);
 	if (ret < 0)
 		return ret;
@@ -1956,37 +1521,19 @@ static ssize_t stk_send_show(struct device *dev, struct device_attribute *attr,
 static ssize_t stk_send_store(struct device *dev, struct device_attribute *attr,
 			      const char *buf, size_t size)
 {
-	int addr, cmd;
-	int32_t ret, i;
-	char *token[10];
 	struct stk3x3x_data *ps_data = dev_get_drvdata(dev);
+	unsigned int addr, cmd;
+	int ret;
 
-	for (i = 0; i < 2; i++)
-		token[i] = strsep((char **)&buf, " ");
-	if ((ret = kstrtoul(token[0], 16, (unsigned long *)&(addr))) < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
-		return ret;
-	}
-	if ((ret = kstrtoul(token[1], 16, (unsigned long *)&(cmd))) < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
-		return ret;
-	}
-	pr_debug("%s: write reg 0x%x=0x%x\n", __func__, addr, cmd);
+	if (sscanf(buf, "%x %x", &addr, &cmd) != 2 || addr > 0xff || cmd > 0xff)
+		return -EINVAL;
 
-	ret = stk3x3x_i2c_smbus_write_byte_data(
-		ps_data->client, (unsigned char)addr, (unsigned char)cmd);
-	if (0 != ret) {
-		pr_err("%s: stk3x3x_i2c_smbus_write_byte_data fail\n",
-		       __func__);
+	ret = stk3x3x_i2c_smbus_write_byte_data(ps_data->client, addr, cmd);
+	if (ret)
 		return ret;
-	}
 
 	return size;
 }
-
-#ifdef STK_TUNE0
 
 static ssize_t stk_ps_cali_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
@@ -2012,10 +1559,8 @@ static ssize_t stk_ps_cali_show(struct device *dev,
 
 	pr_debug("%s: psi_set=%d, psa=%d,psi=%d, word_data=%d\n", __func__,
 	       ps_data->psi_set, ps_data->psa, ps_data->psi, word_data);
-#ifdef CALI_PS_EVERY_TIME
 	pr_debug("%s: boot HT=%d, LT=%d\n", __func__, ps_data->ps_high_thd_boot,
 	       ps_data->ps_low_thd_boot);
-#endif
 	return 0;
 }
 
@@ -2090,7 +1635,6 @@ static ssize_t stk_ps_htnct_show(struct device *dev,
 	struct stk3x3x_data *ps_data = dev_get_drvdata(dev);
 	return scnprintf(buf, PAGE_SIZE, "%d\n", ps_data->stk_ht_n_ct);
 }
-#endif /* #ifdef STK_TUNE0 */
 
 static struct device_attribute als_enable_attribute =
 	__ATTR(enable, 0664, stk_als_enable_show, stk_als_enable_store);
@@ -2103,25 +1647,15 @@ static struct device_attribute als_transmittance_attribute =
 	       stk_als_transmittance_store);
 static struct device_attribute als_poll_delay_attribute =
 	__ATTR(poll_delay, 0664, stk_als_delay_show, stk_als_delay_store);
-#ifdef STK_ALS_FIR
-static struct device_attribute als_firlen_attribute =
-	__ATTR(firlen, 0664, stk_als_firlen_show, stk_als_firlen_store);
-#endif
 
 static struct attribute *stk_als_attrs[] = { &als_enable_attribute.attr,
 					     &als_lux_attribute.attr,
 					     &als_code_attribute.attr,
 					     &als_transmittance_attribute.attr,
 					     &als_poll_delay_attribute.attr,
-#ifdef STK_ALS_FIR
-					     &als_firlen_attribute.attr,
-#endif
 					     NULL };
 
 static struct attribute_group stk_als_attribute_group = {
-#ifndef QUALCOMM_PLATFORM
-	.name = "driver",
-#endif
 	.attrs = stk_als_attrs,
 };
 
@@ -2147,7 +1681,6 @@ static struct device_attribute status_attribute =
 	__ATTR(status, 0444, stk_status_show, NULL);
 static struct device_attribute ps_poll_delay_attribute =
 	__ATTR(poll_delay, 0664, stk_ps_delay_show, stk_ps_delay_store);
-#ifdef STK_TUNE0
 static struct device_attribute ps_cali_attribute =
 	__ATTR(cali, 0444, stk_ps_cali_show, NULL);
 static struct device_attribute ps_maxdiff_attribute =
@@ -2156,7 +1689,6 @@ static struct device_attribute ps_ltnct_attribute =
 	__ATTR(ltnct, 0664, stk_ps_ltnct_show, stk_ps_ltnct_store);
 static struct device_attribute ps_htnct_attribute =
 	__ATTR(htnct, 0664, stk_ps_htnct_show, stk_ps_htnct_store);
-#endif
 
 static struct attribute *stk_ps_attrs[] = { &ps_enable_attribute.attr,
 					    &ps_distance_attribute.attr,
@@ -2169,18 +1701,13 @@ static struct attribute *stk_ps_attrs[] = { &ps_enable_attribute.attr,
 					    &all_reg_attribute.attr,
 					    &status_attribute.attr,
 					    &ps_poll_delay_attribute.attr,
-#ifdef STK_TUNE0
 					    &ps_cali_attribute.attr,
 					    &ps_maxdiff_attribute.attr,
 					    &ps_ltnct_attribute.attr,
 					    &ps_htnct_attribute.attr,
-#endif
 					    NULL };
 
 static struct attribute_group stk_ps_attribute_group = {
-#ifndef QUALCOMM_PLATFORM
-	.name = "driver",
-#endif
 	.attrs = stk_ps_attrs,
 };
 /*Huaqin modify for Sunlight mode by zhuqiang at 2018/08/29 start*/
@@ -2213,7 +1740,6 @@ static int stk_ps_val(struct stk3x3x_data *ps_data)
 	return 0;
 }
 /*Huaqin modify for Sunlight mode by zhuqiang at 2018/08/29 end*/
-#ifdef STK_TUNE0
 static int stk_ps_tune_zero_final(struct stk3x3x_data *ps_data)
 {
 	int ret;
@@ -2242,17 +1768,12 @@ static int stk_ps_tune_zero_final(struct stk3x3x_data *ps_data)
 	ps_data->psa = ps_data->ps_stat_data[0];
 	ps_data->psi = ps_data->ps_stat_data[2];
 
-#ifdef CALI_PS_EVERY_TIME
 	/* Huaqin add  for P-sensor by zhuqiang 2018/11/07 start */
 	ps_data->ps_high_thd_boot = ps_data->ps_stat_data[1] + STK_H_HT;
 	ps_data->ps_low_thd_boot = ps_data->ps_stat_data[1] + STK_H_LT;
 	/* Huaqin add  for P-sensor by zhuqiang 2018/11/07 end */
 	ps_data->ps_thd_h = ps_data->ps_high_thd_boot;
 	ps_data->ps_thd_l = ps_data->ps_low_thd_boot;
-#else
-	ps_data->ps_thd_h = ps_data->ps_stat_data[1] + ps_data->stk_ht_n_ct;
-	ps_data->ps_thd_l = ps_data->ps_stat_data[1] + ps_data->stk_lt_n_ct;
-#endif
 	stk3x3x_set_ps_thd_h(ps_data, ps_data->ps_thd_h);
 	stk3x3x_set_ps_thd_l(ps_data, ps_data->ps_thd_l);
 	ps_data->boot_cali = 1;
@@ -2297,49 +1818,6 @@ static int32_t stk_tune_zero_get_ps_data(struct stk3x3x_data *ps_data)
 	return 0;
 }
 
-#ifndef QUALCOMM_PLATFORM
-static int stk_ps_tune_zero_init(struct stk3x3x_data *ps_data)
-{
-	int32_t ret = 0;
-	uint8_t w_state_reg;
-
-#ifdef CALI_EVERY_TIME
-	ps_data->ps_high_thd_boot = ps_data->ps_thd_h;
-	ps_data->ps_low_thd_boot = ps_data->ps_thd_l;
-	if (ps_data->ps_high_thd_boot <= 0) {
-		ps_data->ps_high_thd_boot = ps_data->stk_ht_n_ct * 3;
-		ps_data->ps_low_thd_boot = ps_data->stk_lt_n_ct * 3;
-	}
-#endif
-
-	ps_data->psi_set = 0;
-	ps_data->ps_stat_data[0] = 0;
-	ps_data->ps_stat_data[2] = 9999;
-	ps_data->ps_stat_data[1] = 0;
-	ps_data->data_count = 0;
-	ps_data->boot_cali = 0;
-	ps_data->tune_zero_init_proc = true;
-
-	ret = stk3x3x_i2c_smbus_write_byte_data(ps_data->client, STK_INT_REG,
-						0);
-	if (ret < 0) {
-		pr_err("%s: write i2c error\n", __func__);
-		return ret;
-	}
-
-	w_state_reg = (STK_STATE_EN_PS_MASK | STK_STATE_EN_WAIT_MASK);
-	ret = stk3x3x_i2c_smbus_write_byte_data(ps_data->client, STK_STATE_REG,
-						w_state_reg);
-	if (ret < 0) {
-		pr_err("%s: write i2c error\n", __func__);
-		return ret;
-	}
-	hrtimer_start(&ps_data->ps_tune0_timer, ps_data->ps_tune0_delay,
-		      HRTIMER_MODE_REL);
-
-	return 0;
-}
-#endif
 /*Huaqin modify for psensor near/far threshold by zhuqiang at 2018/08/28 start*/
 static int32_t stk3x3x_get_offset(struct stk3x3x_data *ps_data, int16_t ct)
 {
@@ -2376,24 +1854,17 @@ static int stk_ps_tune_zero_func_fae(struct stk3x3x_data *ps_data)
 	int status;
 	unsigned char value[2];
 /*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
-#ifdef CTTRACKING
 	uint16_t ct_value = 0;
-#endif
 	/*Huaqin add for ps adjustmen by zhuqiang at 2018/11/15 start*/
 	if (!hq_suspend_flags)
 		return 0;
 	/*Huaqin add for ps adjustmen by zhuqiang at 2018/11/15 end*/
 
-#ifdef CALI_PS_EVERY_TIME
 	if (!(ps_data->ps_enabled))
-#else
-	if (ps_data->psi_set || !(ps_data->ps_enabled))
-#endif
 	{
 		return 0;
 	}
 
-#ifdef CTTRACKING
 	if ((ps_data->psi_set != 0)) {
 		status = stk3x3x_get_flag(ps_data);
 		if (status < 0)
@@ -2479,7 +1950,6 @@ static int stk_ps_tune_zero_func_fae(struct stk3x3x_data *ps_data)
 
 		return 0;
 	}
-#endif
 
 	ret = stk3x3x_get_flag(ps_data);
 	if (ret < 0)
@@ -2520,7 +1990,6 @@ static int stk_ps_tune_zero_func_fae(struct stk3x3x_data *ps_data)
 	diff = ps_data->psa - ps_data->psi;
 	if (diff > ps_data->stk_max_min_diff) {
 		ps_data->psi_set = ps_data->psi;
-#ifdef CALI_PS_EVERY_TIME
 		if (((ps_data->psi + ps_data->stk_ht_n_ct) >
 		     (ps_data->ps_thd_h + 500)) &&
 		    (ps_data->ps_thd_h != 0)) {
@@ -2534,14 +2003,7 @@ static int stk_ps_tune_zero_func_fae(struct stk3x3x_data *ps_data)
 			pr_debug("%s: update thd, HT=%d, LT=%d\n",
 			       __func__, ps_data->ps_thd_h, ps_data->ps_thd_l);
 		}
-#else
-		ps_data->ps_thd_h = ps_data->psi + ps_data->stk_ht_n_ct;
-		ps_data->ps_thd_l = ps_data->psi + ps_data->stk_lt_n_ct;
-		pr_debug("%s: update thd, HT=%d, LT=%d\n", __func__,
-		       ps_data->ps_thd_h, ps_data->ps_thd_l);
-#endif
 
-#ifdef CALI_PS_EVERY_TIME
 		if (ps_data->ps_thd_h > (ps_data->ps_high_thd_boot)) {
 			ps_data->ps_high_thd_boot = ps_data->psi + STK_H_HT;
 			ps_data->ps_low_thd_boot = ps_data->psi + STK_H_LT;
@@ -2549,16 +2011,11 @@ static int stk_ps_tune_zero_func_fae(struct stk3x3x_data *ps_data)
 			       __func__, ps_data->ps_high_thd_boot,
 			       ps_data->ps_low_thd_boot);
 		}
-#endif
 		stk3x3x_set_ps_thd_h(ps_data, ps_data->ps_thd_h);
 		stk3x3x_set_ps_thd_l(ps_data, ps_data->ps_thd_l);
 		pr_debug("%s: FAE tune0 psa-psi(%d) > STK_DIFF found\n", __func__,
 		       diff);
 
-#ifndef CTTRACKING
-
-		hrtimer_cancel(&ps_data->ps_tune0_timer);
-#endif
 	}
 
 	return 0;
@@ -2583,9 +2040,7 @@ static enum hrtimer_restart stk_ps_tune0_timer_func(struct hrtimer *timer)
 	hrtimer_forward_now(&ps_data->ps_tune0_timer, ps_data->ps_tune0_delay);
 	return HRTIMER_RESTART;
 }
-#endif
 
-#ifdef STK_POLL_ALS
 static enum hrtimer_restart stk_als_timer_func(struct hrtimer *timer)
 {
 	struct stk3x3x_data *ps_data =
@@ -2664,67 +2119,6 @@ static void stk_als_poll_work_func(struct work_struct *work)
 	}
 	stk_als_report(ps_data, reading_lux);
 }
-#endif /* #ifdef STK_POLL_ALS */
-
-#ifdef STK_POLL_PS
-static enum hrtimer_restart stk_ps_timer_func(struct hrtimer *timer)
-{
-	struct stk3x3x_data *ps_data =
-		container_of(timer, struct stk3x3x_data, ps_timer);
-	queue_work(ps_data->stk_ps_wq, &ps_data->stk_ps_work);
-	hrtimer_forward_now(&ps_data->ps_timer, ps_data->ps_poll_delay);
-	return HRTIMER_RESTART;
-}
-
-static void stk_ps_poll_work_func(struct work_struct *work)
-{
-	struct stk3x3x_data *ps_data =
-		container_of(work, struct stk3x3x_data, stk_ps_work);
-	uint32_t reading;
-	int32_t near_far_state;
-	uint8_t org_flag_reg;
-
-	if (ps_data->ps_enabled) {
-#ifdef STK_TUNE0
-		// if(!(ps_data->psi_set))
-		// return;
-#endif
-		org_flag_reg = stk3x3x_get_flag(ps_data);
-		if (org_flag_reg < 0)
-			return;
-
-		if (!(org_flag_reg & STK_FLG_PSDR_MASK)) {
-			pr_debug("%s: ps is not ready\n", __func__);
-			return;
-		}
-
-		near_far_state = (org_flag_reg & STK_FLG_NF_MASK) ? 1 : 0;
-		reading = stk3x3x_get_ps_reading(ps_data);
-		ps_data->ps_code_last = reading;
-		if (ps_data->ps_distance_last != near_far_state) {
-			stk_ps_report(ps_data, near_far_state);
-		}
-	}
-}
-#endif
-
-#if (!defined(STK_POLL_PS) || !defined(STK_POLL_ALS))
-#if ((STK_INT_PS_MODE == 0x03) || (STK_INT_PS_MODE == 0x02))
-static void stk_ps_int_handle_int_mode_2_3(struct stk3x3x_data *ps_data)
-{
-	uint32_t reading;
-	int32_t near_far_state;
-
-#if (STK_INT_PS_MODE == 0x03)
-	near_far_state = gpio_get_value(ps_data->int_pin);
-#elif (STK_INT_PS_MODE == 0x02)
-	near_far_state = !(gpio_get_value(ps_data->int_pin));
-#endif
-	reading = stk3x3x_get_ps_reading(ps_data);
-	stk_ps_report(ps_data, near_far_state);
-}
-#endif
-
 
 int tp_status_fun(void)
 {
@@ -2748,18 +2142,9 @@ static int stk_als_int_handle(struct stk3x3x_data *ps_data,
 			      uint32_t als_reading)
 {
 	int32_t als_comperator;
-#ifndef CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD
-	uint32_t nLuxIndex;
-#endif
 	int lux;
 
-#ifndef CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD
-	nLuxIndex = stk_get_lux_interval_index(als_reading);
-	stk3x3x_set_als_thd_h(ps_data, code_threshold_table[nLuxIndex]);
-	stk3x3x_set_als_thd_l(ps_data, code_threshold_table[nLuxIndex - 1]);
-#else
 	stk_als_set_new_thd(ps_data, als_reading);
-#endif //CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD
 
 	if (als_reading < STK_IRC_MAX_ALS_CODE &&
 	    als_reading > STK_IRC_MIN_ALS_CODE &&
@@ -2783,31 +2168,20 @@ static int stk_als_int_handle(struct stk3x3x_data *ps_data,
 	return 0;
 }
 
-static void stk_work_func(struct work_struct *work)
+static irqreturn_t stk_irq_thread(int irq, void *data)
 {
 	int32_t ret;
 	int32_t near_far_state;
-#if ((STK_INT_PS_MODE != 0x03) && (STK_INT_PS_MODE != 0x02))
 	uint8_t disable_flag = 0;
 	int32_t org_flag_reg;
-#endif /* #if ((STK_INT_PS_MODE != 0x03) && (STK_INT_PS_MODE != 0x02)) */
-	struct stk3x3x_data *ps_data =
-		container_of(work, struct stk3x3x_data, stk_work);
-	uint32_t reading;
-#ifdef CTTRACKING
+	struct stk3x3x_data *ps_data = data;
+	int32_t reading;
 	int err;
-#endif
 
-#if ((STK_INT_PS_MODE == 0x03) || (STK_INT_PS_MODE == 0x02))
-	stk_ps_int_handle_int_mode_2_3(ps_data);
-#else
 	/* mode 0x01 or 0x04 */
 	org_flag_reg = stk3x3x_get_flag(ps_data);
 	if (org_flag_reg < 0)
 		goto err_i2c_rw;
-#ifdef STK_DEBUG_PRINTF
-	pr_debug("%s: flag=0x%x\n", __func__, org_flag_reg);
-#endif
 	if (org_flag_reg & STK_FLG_ALSINT_MASK) {
 		disable_flag |= STK_FLG_ALSINT_MASK;
 		reading = stk3x3x_get_als_reading(ps_data);
@@ -2826,7 +2200,6 @@ static void stk_work_func(struct work_struct *work)
 
 		near_far_state = (org_flag_reg & STK_FLG_NF_MASK) ? 1 : 0;
 
-#ifdef CTTRACKING
 		if (near_far_state == 0) {
 			if ((reading > (ps_data->psi + STK_H_PS)) &&
 			    ps_data->skin_near) {
@@ -2875,7 +2248,6 @@ static void stk_work_func(struct work_struct *work)
 				ps_data->ps_thd_update = false;
 			}
 		}
-#endif
 		stk_ps_int_handle(ps_data, reading, near_far_state);
 	}
 
@@ -2885,27 +2257,14 @@ static void stk_work_func(struct work_struct *work)
 			goto err_i2c_rw;
 	}
 
-#endif
 	usleep_range(1000, 2000);
-	enable_irq(ps_data->irq);
-	return;
+	return IRQ_HANDLED;
 
 err_i2c_rw:
 	msleep(30);
-	enable_irq(ps_data->irq);
-	return;
-}
-
-static irqreturn_t stk_oss_irq_handler(int irq, void *data)
-{
-	struct stk3x3x_data *pData = data;
-	disable_irq_nosync(irq);
-	queue_work(pData->stk_wq, &pData->stk_work);
 	return IRQ_HANDLED;
 }
-#endif /*	#if (!defined(STK_POLL_PS) || !defined(STK_POLL_ALS))	*/
 
-#ifdef STK_POLL_ALS
 static void stk3x3x_als_set_poll_delay(struct stk3x3x_data *ps_data)
 {
 	static const u16 delay_ms[] = { 60, 110, 220, 440, 880 };
@@ -2919,7 +2278,6 @@ static void stk3x3x_als_set_poll_delay(struct stk3x3x_data *ps_data)
 
 	ps_data->als_poll_delay = ms_to_ktime(ms);
 }
-#endif
 
 static int32_t stk3x3x_init_all_setting(struct i2c_client *client,
 					struct stk3x3x_platform_data *plat_data)
@@ -2938,9 +2296,7 @@ static int32_t stk3x3x_init_all_setting(struct i2c_client *client,
 	ret = stk3x3x_init_all_reg(ps_data);
 	if (ret < 0)
 		return ret;
-#ifdef STK_POLL_ALS
 	stk3x3x_als_set_poll_delay(ps_data);
-#endif
 	ps_data->als_enabled = false;
 	ps_data->ps_enabled = false;
 	ps_data->re_enable_als = false;
@@ -2948,127 +2304,53 @@ static int32_t stk3x3x_init_all_setting(struct i2c_client *client,
 	ps_data->ir_code = 0;
 	ps_data->als_correct_factor = STK_IRC_ALS_CORREC_A;
 	ps_data->first_boot = true;
-#ifndef CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD
-	stk_init_code_threshold_table(ps_data);
-#endif
-#ifdef STK_TUNE0
-#ifdef QUALCOMM_PLATFORM
 	ps_data->tune_zero_init_proc = false;
 	ps_data->psi_set = 0;
-#else
-	stk_ps_tune_zero_init(ps_data);
-#endif
-#endif
-#ifdef STK_ALS_FIR
-	memset(&ps_data->fir, 0x00, sizeof(ps_data->fir));
-	atomic_set(&ps_data->firlength, STK_FIR_LEN);
-#endif
 	atomic_set(&ps_data->recv_reg, 0);
 	ps_data->ps_distance_last = -1;
 	ps_data->als_code_last = 100;
 	return 0;
 }
 
-#if (!defined(STK_POLL_PS) || !defined(STK_POLL_ALS))
 static int stk3x3x_setup_irq(struct i2c_client *client)
 {
-	int irq, err = -EIO;
 	struct stk3x3x_data *ps_data = i2c_get_clientdata(client);
+	struct device *dev = &client->dev;
+	int ret;
 
-#ifdef SPREADTRUM_PLATFORM
-	irq = sprd_alloc_gpio_irq(ps_data->int_pin);
-#else
-	irq = gpio_to_irq(ps_data->int_pin);
-#endif
-#ifdef STK_DEBUG_PRINTF
-	pr_debug("%s: int pin #=%d, irq=%d\n", __func__,
-	       ps_data->int_pin, irq);
-#endif
-	if (irq <= 0) {
-		pr_err(
-		       "irq number is not specified, irq # = %d, int pin=%d\n",
-		       irq, ps_data->int_pin);
-		return irq;
-	}
-	ps_data->irq = irq;
-	err = gpio_request(ps_data->int_pin, "stk-int");
-	if (err < 0) {
-		pr_err("%s: gpio_request, err=%d", __func__, err);
-		return err;
-	}
-	// gpio_tlmm_config(GPIO_CFG(ps_data->int_pin, 0, GPIO_CFG_INPUT, GPIO_CFG_PULL_UP, GPIO_CFG_8MA), GPIO_CFG_ENABLE);
+	ret = devm_gpio_request_one(dev, ps_data->int_pin, GPIOF_IN, "stk-int");
+	if (ret)
+		return ret;
 
-	err = gpio_direction_input(ps_data->int_pin);
-	if (err < 0) {
-		pr_err("%s: gpio_direction_input, err=%d", __func__,
-		       err);
-		return err;
-	}
-#if ((STK_INT_PS_MODE == 0x03) || (STK_INT_PS_MODE == 0x02))
-	err = request_any_context_irq(irq, stk_oss_irq_handler,
-				      IRQF_TRIGGER_FALLING |
-					      IRQF_TRIGGER_RISING,
-				      DEVICE_NAME, ps_data);
-#else
-	err = request_any_context_irq(irq, stk_oss_irq_handler,
-				      IRQF_TRIGGER_LOW, DEVICE_NAME, ps_data);
-#endif
-	if (err < 0) {
-		pr_warn(
-		       "%s: request_any_context_irq(%d) failed for (%d)\n",
-		       __func__, irq, err);
-		goto err_request_any_context_irq;
-	}
-	disable_irq(irq);
+	ps_data->irq = gpio_to_irq(ps_data->int_pin);
+	if (ps_data->irq < 0)
+		return ps_data->irq;
 
-	return 0;
-err_request_any_context_irq:
-#ifdef SPREADTRUM_PLATFORM
-	sprd_free_gpio_irq(ps_data->int_pin);
-#else
-	gpio_free(ps_data->int_pin);
-#endif
-	return err;
+	/* enabled later, together with the proximity sensor */
+	irq_set_status_flags(ps_data->irq, IRQ_NOAUTOEN);
+
+	return devm_request_threaded_irq(dev, ps_data->irq, NULL,
+					 stk_irq_thread,
+					 IRQF_TRIGGER_LOW | IRQF_ONESHOT,
+					 DEVICE_NAME, ps_data);
 }
-#endif
 
 static int stk3x3x_suspend(struct device *dev)
 {
 	struct stk3x3x_data *ps_data = dev_get_drvdata(dev);
-#if (defined(STK_CHK_REG) || !defined(STK_POLL_PS))
 	int err;
-#endif
 
-#ifndef STK_POLL_PS
-	struct i2c_client *client = to_i2c_client(dev);
-#endif
-	hq_suspend_flags = 0;
+		hq_suspend_flags = 0;
 
 	pr_debug("%s\n", __func__);
-#ifndef SPREADTRUM_PLATFORM
 	mutex_lock(&ps_data->io_lock);
-#endif
-#ifdef STK_CHK_REG
-	err = stk3x3x_validate_n_handle(ps_data->client);
-	if (err < 0) {
-		pr_err("stk3x3x_validate_n_handle fail: %d\n", err);
-	} else if (err == 0xFF) {
-		if (ps_data->ps_enabled)
-			stk3x3x_enable_ps(ps_data, 1, 0);
-	}
-#endif /* #ifdef STK_CHK_REG */
-#ifndef SPREADTRUM_PLATFORM
 	if (ps_data->als_enabled) {
 		pr_debug("%s: Enable ALS : 0\n", __func__);
 		stk3x3x_enable_als(ps_data, 0);
 		ps_data->re_enable_als = true;
 	}
-#endif
 	if (ps_data->ps_enabled) {
-#ifdef STK_POLL_PS
-		__pm_stay_awake(&ps_data->ps_nosuspend_wl);
-#else
-		if (device_may_wakeup(&client->dev)) {
+		if (device_may_wakeup(dev)) {
 			err = enable_irq_wake(ps_data->irq);
 			if (err)
 				pr_warn(
@@ -3078,69 +2360,40 @@ static int stk3x3x_suspend(struct device *dev)
 			pr_err("%s: not support wakeup source\n",
 			       __func__);
 		}
-#endif
 	}
-#ifndef SPREADTRUM_PLATFORM
 	mutex_unlock(&ps_data->io_lock);
-#endif
 	return 0;
 }
 
 static int stk3x3x_resume(struct device *dev)
 {
 	struct stk3x3x_data *ps_data = dev_get_drvdata(dev);
-#if (defined(STK_CHK_REG) || !defined(STK_POLL_PS))
 	int err;
-#endif
-#ifndef STK_POLL_PS
-	struct i2c_client *client = to_i2c_client(dev);
-#endif
-	hq_suspend_flags = 1;
+		hq_suspend_flags = 1;
 
 	pr_debug("%s\n", __func__);
-#ifndef SPREADTRUM_PLATFORM
 	mutex_lock(&ps_data->io_lock);
-#endif
-#ifdef STK_CHK_REG
-	err = stk3x3x_validate_n_handle(ps_data->client);
-	if (err < 0) {
-		pr_err("stk3x3x_validate_n_handle fail: %d\n", err);
-	} else if (err == 0xFF) {
-		if (ps_data->ps_enabled)
-			stk3x3x_enable_ps(ps_data, 1, 0);
-	}
-#endif /* #ifdef STK_CHK_REG */
-#ifndef SPREADTRUM_PLATFORM
 	if (ps_data->re_enable_als) {
 		pr_debug("%s: Enable ALS : 1\n", __func__);
 		stk3x3x_enable_als(ps_data, 1);
 		ps_data->re_enable_als = false;
 	}
-#endif
 
 	if (ps_data->ps_enabled) {
-#ifdef STK_POLL_PS
-		__pm_relax(&ps_data->ps_nosuspend_wl);
-#else
-		if (device_may_wakeup(&client->dev)) {
+		if (device_may_wakeup(dev)) {
 			err = disable_irq_wake(ps_data->irq);
 			if (err)
 				pr_warn(
 				       "%s: disable_irq_wake(%d) failed, err=(%d)\n",
 				       __func__, ps_data->irq, err);
 		}
-#endif
 	}
-#ifndef SPREADTRUM_PLATFORM
 	mutex_unlock(&ps_data->io_lock);
-#endif
 	return 0;
 }
 
-static const struct dev_pm_ops stk3x3x_pm_ops = { SET_SYSTEM_SLEEP_PM_OPS(
-	stk3x3x_suspend, stk3x3x_resume) };
+static SIMPLE_DEV_PM_OPS(stk3x3x_pm_ops, stk3x3x_suspend, stk3x3x_resume);
 
-#ifdef STK_QUALCOMM_POWER_CTRL
 static int stk3x3x_power_ctl(struct stk3x3x_data *data, bool on)
 {
 	int ret = 0;
@@ -3192,72 +2445,34 @@ static int stk3x3x_power_ctl(struct stk3x3x_data *data, bool on)
 	return ret;
 }
 
-static int stk3x3x_power_init(struct stk3x3x_data *data, bool on)
+static int stk3x3x_power_init(struct stk3x3x_data *ps_data)
 {
+	struct device *dev = &ps_data->client->dev;
 	int ret;
 
-	if (!on) {
-		if (regulator_count_voltages(data->vdd) > 0)
-			regulator_set_voltage(data->vdd, 0, STK3X3X_VDD_MAX_UV);
+	ps_data->vdd = devm_regulator_get(dev, "vdd");
+	if (IS_ERR(ps_data->vdd))
+		return PTR_ERR(ps_data->vdd);
 
-		regulator_put(data->vdd);
+	ps_data->vio = devm_regulator_get(dev, "vio");
+	if (IS_ERR(ps_data->vio))
+		return PTR_ERR(ps_data->vio);
 
-		if (regulator_count_voltages(data->vio) > 0)
-			regulator_set_voltage(data->vio, 0, STK3X3X_VIO_MAX_UV);
-
-		regulator_put(data->vio);
-	} else {
-		data->vdd = regulator_get(&data->client->dev, "vdd");
-		if (IS_ERR(data->vdd)) {
-			ret = PTR_ERR(data->vdd);
-			dev_err(&data->client->dev,
-				"Regulator get failed vdd ret=%d\n", ret);
+	if (regulator_count_voltages(ps_data->vdd) > 0) {
+		ret = regulator_set_voltage(ps_data->vdd, STK3X3X_VDD_MIN_UV,
+					    STK3X3X_VDD_MAX_UV);
+		if (ret)
 			return ret;
-		}
+	}
 
-		if (regulator_count_voltages(data->vdd) > 0) {
-			ret = regulator_set_voltage(data->vdd,
-						    STK3X3X_VDD_MIN_UV,
-						    STK3X3X_VDD_MAX_UV);
-			if (ret) {
-				dev_err(&data->client->dev,
-					"Regulator set failed vdd ret=%d\n",
-					ret);
-				goto reg_vdd_put;
-			}
-		}
-
-		data->vio = regulator_get(&data->client->dev, "vio");
-		if (IS_ERR(data->vio)) {
-			ret = PTR_ERR(data->vio);
-			dev_err(&data->client->dev,
-				"Regulator get failed vio ret=%d\n", ret);
-			goto reg_vdd_set;
-		}
-
-		if (regulator_count_voltages(data->vio) > 0) {
-			ret = regulator_set_voltage(data->vio,
-						    STK3X3X_VIO_MIN_UV,
-						    STK3X3X_VIO_MAX_UV);
-			if (ret) {
-				dev_err(&data->client->dev,
-					"Regulator set failed vio ret=%d\n",
-					ret);
-				goto reg_vio_put;
-			}
-		}
+	if (regulator_count_voltages(ps_data->vio) > 0) {
+		ret = regulator_set_voltage(ps_data->vio, STK3X3X_VIO_MIN_UV,
+					    STK3X3X_VIO_MAX_UV);
+		if (ret)
+			return ret;
 	}
 
 	return 0;
-
-reg_vio_put:
-	regulator_put(data->vio);
-reg_vdd_set:
-	if (regulator_count_voltages(data->vdd) > 0)
-		regulator_set_voltage(data->vdd, 0, STK3X3X_VDD_MAX_UV);
-reg_vdd_put:
-	regulator_put(data->vdd);
-	return ret;
 }
 
 static int stk3x3x_device_ctl(struct stk3x3x_data *ps_data, bool enable)
@@ -3299,547 +2514,279 @@ static int stk3x3x_device_ctl(struct stk3x3x_data *ps_data, bool enable)
 err_exit:
 	return ret;
 }
-#endif /* #ifdef STK_QUALCOMM_POWER_CTRL */
 
-#ifdef CONFIG_OF
 static int stk3x3x_parse_dt(struct device *dev,
 			    struct stk3x3x_platform_data *pdata)
 {
-	int rc;
 	struct device_node *np = dev->of_node;
-	u32 temp_val;
+	u32 val;
+	int ret;
 
-	pdata->int_pin = of_get_named_gpio_flags(np, "stk,irq-gpio", 0,
-						 &pdata->int_flags);
+	pdata->int_pin = of_get_named_gpio(np, "stk,irq-gpio", 0);
 	if (pdata->int_pin < 0) {
-		dev_err(dev, "Unable to read irq-gpio\n");
+		dev_err(dev, "missing stk,irq-gpio\n");
 		return pdata->int_pin;
 	}
-	rc = of_property_read_u32(np, "stk,transmittance", &temp_val);
-	if (!rc)
-		pdata->transmittance = temp_val;
-	else {
-		dev_err(dev, "Unable to read transmittance\n");
-		return rc;
-	}
 
-	rc = of_property_read_u32(np, "stk,state-reg", &temp_val);
-	if (!rc)
-		pdata->state_reg = temp_val;
-	else {
-		dev_err(dev, "Unable to read state-reg\n");
-		return rc;
-	}
+#define STK_READ_PROP(prop, field)					\
+	do {								\
+		ret = of_property_read_u32(np, prop, &val);		\
+		if (ret) {						\
+			dev_err(dev, "missing %s\n", prop);		\
+			return ret;					\
+		}							\
+		pdata->field = val;					\
+	} while (0)
 
-	rc = of_property_read_u32(np, "stk,psctrl-reg", &temp_val);
-	if (!rc)
-		pdata->psctrl_reg = (u8)temp_val;
-	else {
-		dev_err(dev, "Unable to read psctrl-reg\n");
-		return rc;
-	}
+	STK_READ_PROP("stk,transmittance", transmittance);
+	STK_READ_PROP("stk,state-reg", state_reg);
+	STK_READ_PROP("stk,psctrl-reg", psctrl_reg);
+	STK_READ_PROP("stk,alsctrl-reg", alsctrl_reg);
+	STK_READ_PROP("stk,ledctrl-reg", ledctrl_reg);
+	STK_READ_PROP("stk,wait-reg", wait_reg);
+	STK_READ_PROP("stk,ps-thdh", ps_thd_h);
+	STK_READ_PROP("stk,ps-thdl", ps_thd_l);
+#undef STK_READ_PROP
 
-	rc = of_property_read_u32(np, "stk,alsctrl-reg", &temp_val);
-	if (!rc)
-		pdata->alsctrl_reg = (u8)temp_val;
-	else {
-		dev_err(dev, "Unable to read alsctrl-reg\n");
-		return rc;
-	}
-
-	rc = of_property_read_u32(np, "stk,ledctrl-reg", &temp_val);
-	if (!rc)
-		pdata->ledctrl_reg = (u8)temp_val;
-	else {
-		dev_err(dev, "Unable to read ledctrl-reg\n");
-		return rc;
-	}
-
-	rc = of_property_read_u32(np, "stk,wait-reg", &temp_val);
-	if (!rc)
-		pdata->wait_reg = (u8)temp_val;
-	else {
-		dev_err(dev, "Unable to read wait-reg\n");
-		return rc;
-	}
-
-	rc = of_property_read_u32(np, "stk,ps-thdh", &temp_val);
-	if (!rc)
-		pdata->ps_thd_h = (u16)temp_val;
-	else {
-		dev_err(dev, "Unable to read ps-thdh\n");
-		return rc;
-	}
-
-	rc = of_property_read_u32(np, "stk,ps-thdl", &temp_val);
-	if (!rc)
-		pdata->ps_thd_l = (u16)temp_val;
-	else {
-		dev_err(dev, "Unable to read ps-thdl\n");
-		return rc;
+	if (!pdata->transmittance) {
+		dev_err(dev, "stk,transmittance must not be 0\n");
+		return -EINVAL;
 	}
 
 	return 0;
 }
-#else
-static int stk3x3x_parse_dt(struct device *dev,
-			    struct stk3x3x_platform_data *pdata)
-{
-	return -ENODEV;
-}
-#endif /* !CONFIG_OF */
 
-static int stk3x3x_set_wq(struct stk3x3x_data *ps_data)
+static int stk3x3x_init_wq(struct stk3x3x_data *ps_data)
 {
-#ifdef STK_POLL_ALS
-	ps_data->stk_als_wq = create_singlethread_workqueue("stk_als_wq");
+	ps_data->stk_als_wq = alloc_ordered_workqueue("stk_als_wq", 0);
+	if (!ps_data->stk_als_wq)
+		return -ENOMEM;
+
+	ps_data->stk_ps_tune0_wq = alloc_ordered_workqueue("stk_ps_tune0_wq", 0);
+	if (!ps_data->stk_ps_tune0_wq) {
+		destroy_workqueue(ps_data->stk_als_wq);
+		return -ENOMEM;
+	}
+
 	INIT_WORK(&ps_data->stk_als_work, stk_als_poll_work_func);
 	hrtimer_init(&ps_data->als_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	ps_data->als_poll_delay = ns_to_ktime(110 * NSEC_PER_MSEC);
 	ps_data->als_timer.function = stk_als_timer_func;
-#endif
+	ps_data->als_poll_delay = ms_to_ktime(110);
 
-#ifdef STK_POLL_PS
-	ps_data->stk_ps_wq = create_singlethread_workqueue("stk_ps_wq");
-	INIT_WORK(&ps_data->stk_ps_work, stk_ps_poll_work_func);
-	hrtimer_init(&ps_data->ps_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	ps_data->ps_poll_delay = ns_to_ktime(60 * NSEC_PER_MSEC);
-	ps_data->ps_timer.function = stk_ps_timer_func;
-#endif
-
-#ifdef STK_TUNE0
-	ps_data->stk_ps_tune0_wq =
-		create_singlethread_workqueue("stk_ps_tune0_wq");
 	INIT_WORK(&ps_data->stk_ps_tune0_work, stk_ps_tune0_work_func);
 	hrtimer_init(&ps_data->ps_tune0_timer, CLOCK_MONOTONIC,
 		     HRTIMER_MODE_REL);
-	ps_data->ps_tune0_delay = ns_to_ktime(60 * NSEC_PER_MSEC);
 	ps_data->ps_tune0_timer.function = stk_ps_tune0_timer_func;
-#endif
+	ps_data->ps_tune0_delay = ms_to_ktime(60);
 
-#if (!defined(STK_POLL_ALS) || !defined(STK_POLL_PS))
-	ps_data->stk_wq = create_singlethread_workqueue("stk_wq");
-	INIT_WORK(&ps_data->stk_work, stk_work_func);
-#endif
 	return 0;
+}
+
+static void stk3x3x_destroy_wq(struct stk3x3x_data *ps_data)
+{
+	hrtimer_cancel(&ps_data->als_timer);
+	hrtimer_cancel(&ps_data->ps_tune0_timer);
+	destroy_workqueue(ps_data->stk_als_wq);
+	destroy_workqueue(ps_data->stk_ps_tune0_wq);
 }
 
 static int stk3x3x_set_input_devices(struct stk3x3x_data *ps_data)
 {
-	int err;
+	struct device *dev = &ps_data->client->dev;
+	struct input_dev *als, *ps;
+	int ret;
 
-	ps_data->als_input_dev = input_allocate_device();
-	if (ps_data->als_input_dev == NULL) {
-		pr_err("%s: could not allocate als device\n",
-		       __func__);
-		err = -ENOMEM;
-		return err;
-	}
-
-	ps_data->als_input_dev->name = ALS_NAME;
-	set_bit(EV_ABS, ps_data->als_input_dev->evbit);
-	input_set_abs_params(ps_data->als_input_dev, ABS_MISC, 0,
-			     stk_alscode2lux(ps_data, (1 << 16) - 1), 0, 0);
-	err = input_register_device(ps_data->als_input_dev);
-	if (err < 0) {
-		pr_err("%s: can not register als input device\n",
-		       __func__);
-		goto err_als_input_register;
-	}
-
-	ps_data->ps_input_dev = input_allocate_device();
-	if (ps_data->ps_input_dev == NULL) {
-		pr_err("%s: could not allocate ps device\n", __func__);
-		err = -ENOMEM;
-		goto err_ps_input_allocate;
-	}
-
-	ps_data->ps_input_dev->name = PS_NAME;
-	set_bit(EV_ABS, ps_data->ps_input_dev->evbit);
-	input_set_abs_params(ps_data->ps_input_dev, ABS_DISTANCE, 0, 1, 0, 0);
-	err = input_register_device(ps_data->ps_input_dev);
-	if (err < 0) {
-		pr_err("%s: can not register ps input device\n",
-		       __func__);
-		goto err_ps_input_register;
-	}
-
-	err = sysfs_create_group(&ps_data->als_input_dev->dev.kobj,
-				 &stk_als_attribute_group);
-	if (err < 0) {
-		pr_err("%s:could not create sysfs group for als\n",
-		       __func__);
-		goto err_als_create_group;
-	}
-	err = sysfs_create_group(&ps_data->ps_input_dev->dev.kobj,
-				 &stk_ps_attribute_group);
-	if (err < 0) {
-		pr_err("%s:could not create sysfs group for ps\n",
-		       __func__);
-		goto err_ps_create_group;
-	}
-	input_set_drvdata(ps_data->als_input_dev, ps_data);
-	input_set_drvdata(ps_data->ps_input_dev, ps_data);
-
-	return 0;
-
-	sysfs_remove_group(&ps_data->ps_input_dev->dev.kobj,
-			   &stk_ps_attribute_group);
-err_ps_create_group:
-	sysfs_remove_group(&ps_data->als_input_dev->dev.kobj,
-			   &stk_als_attribute_group);
-err_als_create_group:
-	input_unregister_device(ps_data->ps_input_dev);
-	input_unregister_device(ps_data->als_input_dev);
-	return err;
-err_ps_input_register:
-	input_free_device(ps_data->ps_input_dev);
-	input_unregister_device(ps_data->als_input_dev);
-	return err;
-err_ps_input_allocate:
-	input_unregister_device(ps_data->als_input_dev);
-	return err;
-err_als_input_register:
-	input_free_device(ps_data->als_input_dev);
-	return err;
-}
-
-void psensor_int_config(int state, struct pinctrl *pin)
-{
-	struct pinctrl_state *set_state;
-	int ret = 0;
-
-	if (state) {
-		set_state = pinctrl_lookup_state(pin, "psensor_active");
-		if (IS_ERR(set_state)) {
-			pr_err("[stk3x3x error]  psensor find psensor_active error!");
-			return;
-		}
-	} else {
-		set_state = pinctrl_lookup_state(pin, "psensor_suspend");
-		if (IS_ERR(set_state)) {
-			pr_err("[stk3x3x error]  psensor find psensor_active error!");
-			return;
-		}
-	}
-	ret = pinctrl_select_state(pin, set_state);
-	if (ret) {
-		pr_err("[stk3x3x error]  psensor pinctrl set  state error!");
-		return;
-	}
-	pr_info("[stk3x3x ]  psensor pinctrl set  state sucess!");
-}
-
-static int stk3x3x_probe(struct i2c_client *client,
-			 const struct i2c_device_id *id)
-{
-	int err = -ENODEV;
-	struct stk3x3x_data *ps_data;
-	struct stk3x3x_platform_data *plat_data;
-
-	pr_debug("%s: driver version = %s\n", __func__, DRIVER_VERSION);
-
-	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
-		pr_err("%s: No Support for I2C_FUNC_I2C\n", __func__);
-		return -ENODEV;
-	}
-
-	ps_data = kzalloc(sizeof(struct stk3x3x_data), GFP_KERNEL);
-	if (!ps_data) {
-		pr_err("%s: failed to allocate stk3x3x_data\n",
-		       __func__);
+	als = devm_input_allocate_device(dev);
+	ps = devm_input_allocate_device(dev);
+	if (!als || !ps)
 		return -ENOMEM;
-	}
+
+	als->name = ALS_NAME;
+	als->id.bustype = BUS_I2C;
+	input_set_abs_params(als, ABS_MISC, 0,
+			     stk_alscode2lux(ps_data, U16_MAX), 0, 0);
+	input_set_drvdata(als, ps_data);
+
+	ps->name = PS_NAME;
+	ps->id.bustype = BUS_I2C;
+	input_set_abs_params(ps, ABS_DISTANCE, 0, 1, 0, 0);
+	input_set_drvdata(ps, ps_data);
+
+	ps_data->als_input_dev = als;
+	ps_data->ps_input_dev = ps;
+
+	ret = input_register_device(als);
+	if (ret)
+		return ret;
+
+	return input_register_device(ps);
+}
+
+static int stk3x3x_probe(struct i2c_client *client)
+{
+	struct device *dev = &client->dev;
+	struct stk3x3x_platform_data *pdata;
+	struct stk3x3x_data *ps_data;
+	int ret;
+
+	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
+		return -ENODEV;
+
+	ps_data = devm_kzalloc(dev, sizeof(*ps_data), GFP_KERNEL);
+	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
+	if (!ps_data || !pdata)
+		return -ENOMEM;
+
+	ret = stk3x3x_parse_dt(dev, pdata);
+	if (ret)
+		return ret;
+
 	ps_data->client = client;
-	i2c_set_clientdata(client, ps_data);
-	mutex_init(&ps_data->io_lock);
-	ps_data->ps_wakelock =
-		wakeup_source_register(NULL, "stk_input_wakelock");
-
-#ifdef STK_POLL_PS
-	ps_data->ps_nosuspend_wl =
-		wakeup_source_register(NULL, "stk_nosuspend_wakelock");
-#endif
-
-	if (client->dev.of_node) {
-		pr_debug("%s: probe with device tree\n", __func__);
-		plat_data = devm_kzalloc(&client->dev,
-					 sizeof(struct stk3x3x_platform_data),
-					 GFP_KERNEL);
-		if (!plat_data) {
-			dev_err(&client->dev, "Failed to allocate memory\n");
-			return -ENOMEM;
-		}
-
-		err = stk3x3x_parse_dt(&client->dev, plat_data);
-		if (err) {
-			dev_err(&client->dev, "%s: stk3x3x_parse_dt ret=%d\n",
-				__func__, err);
-			return err;
-		}
-	} else {
-		pr_debug("%s: probe with platform data\n", __func__);
-#ifdef SPREADTRUM_PLATFORM
-		plat_data = &stk3x3x_pfdata;
-#else
-		plat_data = client->dev.platform_data;
-#endif
-	}
-	if (!plat_data) {
-		dev_err(&client->dev, "%s: no stk3x3x platform data!\n",
-			__func__);
-		goto err_als_input_allocate;
-	}
-	ps_data->als_transmittance = plat_data->transmittance;
-	ps_data->int_pin = plat_data->int_pin;
-	ps_data->pdata = plat_data;
-
-	if (ps_data->als_transmittance == 0) {
-		dev_err(&client->dev, "%s: Please set als_transmittance\n",
-			__func__);
-		goto err_als_input_allocate;
-	}
-
-	ps_data->ps_pinctrl = devm_pinctrl_get(&client->dev);
-	if (IS_ERR(ps_data->ps_pinctrl)) {
-		pr_err("[stk3x3x error] pinctrl get error!");
-	} else {
-		psensor_int_config(1, ps_data->ps_pinctrl);
-	}
-
-	stk3x3x_set_wq(ps_data);
-#ifdef QUALCOMM_PLATFORM
-	ps_data->ps_thd_h = 0;
-	ps_data->ps_thd_l = 0;
-#endif
-
-#ifdef STK_TUNE0
+	ps_data->pdata = pdata;
+	ps_data->int_pin = pdata->int_pin;
+	ps_data->als_transmittance = pdata->transmittance;
 	ps_data->stk_max_min_diff = STK_MAX_MIN_DIFF;
 	ps_data->stk_lt_n_ct = STK_LT_N_CT;
 	ps_data->stk_ht_n_ct = STK_HT_N_CT;
-#endif
+	mutex_init(&ps_data->io_lock);
+	i2c_set_clientdata(client, ps_data);
 
-#ifdef STK_QUALCOMM_POWER_CTRL
+	/* Optional: not every board provides this state */
+	if (IS_ERR(devm_pinctrl_get_select(dev, "psensor_active")))
+		dev_dbg(dev, "no psensor_active pinctrl state\n");
 
-	err = stk3x3x_power_init(ps_data, true);
-	if (err)
-		goto err_power_on;
+	ret = stk3x3x_power_init(ps_data);
+	if (ret)
+		return ret;
 
-	err = stk3x3x_power_ctl(ps_data, true);
-	if (err)
-		goto err_power_on;
-	msleep(3);
-	err = stk3x3x_check_pid(ps_data);
-	if (err < 0)
-		goto err_init_all_setting;
+	ret = stk3x3x_init_wq(ps_data);
+	if (ret)
+		return ret;
 
-	ps_data->als_enabled = false;
-	ps_data->ps_enabled = false;
-#else
-	err = stk3x3x_init_all_setting(client, plat_data);
-	if (err < 0)
-		goto err_init_all_setting;
-#endif
+	ret = stk3x3x_power_ctl(ps_data, true);
+	if (ret)
+		goto err_wq;
+	usleep_range(3000, 4000);
 
-	err = stk3x3x_set_input_devices(ps_data);
-	if (err < 0)
-		goto err_setup_input_device;
+	ret = stk3x3x_check_pid(ps_data);
+	if (ret < 0)
+		goto err_power;
 
-#if (!defined(STK_POLL_ALS) || !defined(STK_POLL_PS))
-	err = stk3x3x_setup_irq(client);
-	if (err < 0)
-		goto err_stk3x3x_setup_irq;
-#endif
-	device_init_wakeup(&client->dev, true);
+	ret = stk3x3x_set_input_devices(ps_data);
+	if (ret)
+		goto err_power;
 
-#ifdef QUALCOMM_PLATFORM
-	/* make sure everything is ok before registering the class device */
+	ret = stk3x3x_setup_irq(client);
+	if (ret)
+		goto err_power;
+
+	ret = device_init_wakeup(dev, true);
+	if (ret)
+		goto err_power;
+
+	ret = sysfs_create_group(&ps_data->als_input_dev->dev.kobj,
+				 &stk_als_attribute_group);
+	if (ret)
+		goto err_wakeup;
+
+	ret = sysfs_create_group(&ps_data->ps_input_dev->dev.kobj,
+				 &stk_ps_attribute_group);
+	if (ret)
+		goto err_als_group;
+
 	ps_data->als_cdev = sensors_light_cdev;
-#ifdef STK_POLL_ALS
-	sensors_light_cdev.min_delay = ktime_to_us(ps_data->als_poll_delay);
-#else
-	sensors_light_cdev.min_delay = 0;
-#endif
+	ps_data->als_cdev.min_delay = ktime_to_us(ps_data->als_poll_delay);
 	ps_data->als_cdev.sensors_enable = stk_als_enable_set;
 	ps_data->als_cdev.sensors_poll_delay = stk_als_poll_delay_set;
-	err = sensors_classdev_register(&ps_data->als_input_dev->dev,
+	ret = sensors_classdev_register(&ps_data->als_input_dev->dev,
 					&ps_data->als_cdev);
-	if (err)
-		goto err_stk3x3x_setup_irq;
+	if (ret)
+		goto err_ps_group;
 
 	ps_data->ps_cdev = sensors_proximity_cdev;
 	ps_data->ps_cdev.sensors_enable = stk_ps_enable_set;
 	ps_data->ps_cdev.sensors_poll_delay = stk_ps_poll_delay_set;
-	err = sensors_classdev_register(&ps_data->ps_input_dev->dev,
+	ret = sensors_classdev_register(&ps_data->ps_input_dev->dev,
 					&ps_data->ps_cdev);
-	if (err)
-		goto err_class_sysfs;
-#endif
+	if (ret)
+		goto err_als_class;
 
-#ifdef STK_QUALCOMM_POWER_CTRL
-	/* enable device power only when it is enabled */
-	err = stk3x3x_power_ctl(ps_data, false);
-	if (err)
-		goto err_power_ctl;
-#endif
+	/* Stay powered off until a sensor is enabled */
+	ret = stk3x3x_power_ctl(ps_data, false);
+	if (ret)
+		goto err_ps_class;
 
-	pr_debug("%s: probe successfully", __func__);
 	return 0;
 
-	//device_init_wakeup(&client->dev, false);
-#ifdef STK_QUALCOMM_POWER_CTRL
-err_power_ctl:
-#endif
-#ifdef QUALCOMM_PLATFORM
+err_ps_class:
 	sensors_classdev_unregister(&ps_data->ps_cdev);
-err_class_sysfs:
+err_als_class:
 	sensors_classdev_unregister(&ps_data->als_cdev);
-#endif
-err_stk3x3x_setup_irq:
-#if (!defined(STK_POLL_ALS) || !defined(STK_POLL_PS))
-	free_irq(ps_data->irq, ps_data);
-#ifdef SPREADTRUM_PLATFORM
-	sprd_free_gpio_irq(ps_data->int_pin);
-#else
-	gpio_free(ps_data->int_pin);
-#endif
-#endif
+err_ps_group:
 	sysfs_remove_group(&ps_data->ps_input_dev->dev.kobj,
 			   &stk_ps_attribute_group);
+err_als_group:
 	sysfs_remove_group(&ps_data->als_input_dev->dev.kobj,
 			   &stk_als_attribute_group);
-	input_unregister_device(ps_data->ps_input_dev);
-	input_unregister_device(ps_data->als_input_dev);
-err_setup_input_device:
-err_init_all_setting:
-#ifdef STK_QUALCOMM_POWER_CTRL
+err_wakeup:
+	device_init_wakeup(dev, false);
+err_power:
 	stk3x3x_power_ctl(ps_data, false);
-err_power_on:
-	stk3x3x_power_init(ps_data, false);
-#endif
-#ifdef STK_POLL_ALS
-	hrtimer_try_to_cancel(&ps_data->als_timer);
-	destroy_workqueue(ps_data->stk_als_wq);
-#endif
-#ifdef STK_TUNE0
-	destroy_workqueue(ps_data->stk_ps_tune0_wq);
-#endif
-#ifdef STK_POLL_PS
-	hrtimer_try_to_cancel(&ps_data->ps_timer);
-	destroy_workqueue(ps_data->stk_ps_wq);
-#endif
-#if (!defined(STK_POLL_ALS) || !defined(STK_POLL_PS))
-	destroy_workqueue(ps_data->stk_wq);
-#endif
-err_als_input_allocate:
-#ifdef STK_POLL_PS
-	wakeup_source_unregister(ps_data->ps_nosuspend_wl);
-#endif
-	wakeup_source_unregister(ps_data->ps_wakelock);
-	mutex_destroy(&ps_data->io_lock);
-	kfree(ps_data);
-
-	return err;
+err_wq:
+	stk3x3x_destroy_wq(ps_data);
+	return ret;
 }
 
 static int stk3x3x_remove(struct i2c_client *client)
 {
 	struct stk3x3x_data *ps_data = i2c_get_clientdata(client);
 
-	device_init_wakeup(&client->dev, false);
-#ifdef STK_QUALCOMM_POWER_CTRL
-	stk3x3x_power_ctl(ps_data, false);
-#endif
-#ifdef QUALCOMM_PLATFORM
+	/* Remove the userspace entry points before stopping the hardware */
 	sensors_classdev_unregister(&ps_data->ps_cdev);
 	sensors_classdev_unregister(&ps_data->als_cdev);
-#endif
-#ifdef STK_QUALCOMM_POWER_CTRL
-	stk3x3x_power_init(ps_data, false);
-#endif
-#if (!defined(STK_POLL_ALS) || !defined(STK_POLL_PS))
-	free_irq(ps_data->irq, ps_data);
-#ifdef SPREADTRUM_PLATFORM
-	sprd_free_gpio_irq(ps_data->int_pin);
-#else
-	gpio_free(ps_data->int_pin);
-#endif
-#endif /* #if (!defined(STK_POLL_ALS) || !defined(STK_POLL_PS)) */
-
 	sysfs_remove_group(&ps_data->ps_input_dev->dev.kobj,
 			   &stk_ps_attribute_group);
 	sysfs_remove_group(&ps_data->als_input_dev->dev.kobj,
 			   &stk_als_attribute_group);
-	input_unregister_device(ps_data->ps_input_dev);
-	input_unregister_device(ps_data->als_input_dev);
 
-#ifdef STK_POLL_ALS
-	hrtimer_try_to_cancel(&ps_data->als_timer);
-	destroy_workqueue(ps_data->stk_als_wq);
-#endif
-#ifdef STK_TUNE0
-	destroy_workqueue(ps_data->stk_ps_tune0_wq);
-#endif
-#ifdef STK_POLL_PS
-	hrtimer_try_to_cancel(&ps_data->ps_timer);
-	destroy_workqueue(ps_data->stk_ps_wq);
-#if (!defined(STK_POLL_ALS) || !defined(STK_POLL_PS))
-	destroy_workqueue(ps_data->stk_wq);
-#endif
-	wakeup_source_unregister(ps_data->ps_nosuspend_wl);
-#endif
-	wakeup_source_unregister(ps_data->ps_wakelock);
-	mutex_destroy(&ps_data->io_lock);
-	kfree(ps_data);
+	mutex_lock(&ps_data->io_lock);
+	stk3x3x_enable_ps(ps_data, 0, 0);
+	stk3x3x_enable_als(ps_data, 0);
+	mutex_unlock(&ps_data->io_lock);
+
+	stk3x3x_destroy_wq(ps_data);
+	device_init_wakeup(&client->dev, false);
+	if (ps_data->power_enabled)
+		stk3x3x_power_ctl(ps_data, false);
 
 	return 0;
 }
 
-static const struct i2c_device_id stk_ps_id[] = { { "stk_ps", 0 }, {} };
+static const struct i2c_device_id stk_ps_id[] = {
+	{ "stk_ps", 0 },
+	{ }
+};
 MODULE_DEVICE_TABLE(i2c, stk_ps_id);
 
-static struct of_device_id stk_match_table[] = {
-	{
-		.compatible = "stk,stk3x3x",
+static const struct of_device_id stk_match_table[] = {
+	{ .compatible = "stk,stk3x3x" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, stk_match_table);
+
+static struct i2c_driver stk_ps_driver = {
+	.driver = {
+		.name		= DEVICE_NAME,
+		.of_match_table	= stk_match_table,
+		.pm		= &stk3x3x_pm_ops,
 	},
-	{},
+	.probe_new	= stk3x3x_probe,
+	.remove		= stk3x3x_remove,
+	.id_table	= stk_ps_id,
 };
+module_i2c_driver(stk_ps_driver);
 
-static struct i2c_driver stk_ps_driver =
-{
-    .driver = {
-        .name = DEVICE_NAME,
-		.owner = THIS_MODULE,
-#ifdef CONFIG_OF
-		.of_match_table = stk_match_table,
-#endif
-		.pm = &stk3x3x_pm_ops,
-    },
-    .probe = stk3x3x_probe,
-    .remove = stk3x3x_remove,
-    .id_table = stk_ps_id,
-};
-
-static int __init stk3x3x_init(void)
-{
-	int ret;
-	ret = i2c_add_driver(&stk_ps_driver);
-	if (ret) {
-		i2c_del_driver(&stk_ps_driver);
-		return ret;
-	}
-
-	return 0;
-}
-
-static void __exit stk3x3x_exit(void)
-{
-	i2c_del_driver(&stk_ps_driver);
-}
-
-module_init(stk3x3x_init);
-module_exit(stk3x3x_exit);
 MODULE_AUTHOR("Lex Hsieh <lex_hsieh@sensortek.com.tw>");
-MODULE_DESCRIPTION("Sensortek stk3x3x Proximity Sensor driver");
+MODULE_DESCRIPTION("Sensortek stk3x3x proximity/ambient light sensor driver");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(DRIVER_VERSION);
