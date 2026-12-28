@@ -3827,7 +3827,14 @@ void warn_alloc(gfp_t gfp_mask, nodemask_t *nodemask, const char *fmt, ...)
 	static DEFINE_RATELIMIT_STATE(nopage_rs, DEFAULT_RATELIMIT_INTERVAL,
 				      DEFAULT_RATELIMIT_BURST);
 
-	if ((gfp_mask & __GFP_NOWARN) || !__ratelimit(&nopage_rs))
+	/*
+	 * A task that is exiting or already killed (by OOM/Simple LMK) is on
+	 * its way out and will release its memory. A failed allocation here is
+	 * expected, and dumping the full warning only slows down its death.
+	 */
+	if ((gfp_mask & __GFP_NOWARN) || tsk_is_oom_victim(current) ||
+	    fatal_signal_pending(current) || (current->flags & PF_EXITING) ||
+	    !__ratelimit(&nopage_rs))
 		return;
 
 	va_start(args, fmt);
