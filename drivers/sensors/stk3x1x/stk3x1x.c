@@ -44,7 +44,7 @@
 
 /* Driver Settings */
 #define CONFIG_STK_PS_ALS_USE_CHANGE_THRESHOLD
-/* Huaqin modify for lsensor gain by chenyijun5 at 2018/02/27 start */ 
+/* Huaqin modify for lsensor gain by chenyijun5 at 2018/02/27 start */
 /* The threshold to trigger ALS interrupt, unit: lux */
 #define STK_ALS_CHANGE_THD 2
 /* Huaqin modify for lsensor gain by chenyijun5 at 2018/02/27 end */
@@ -328,12 +328,12 @@ struct stk3x1x_data {
 	int stk_max_min_diff;
 	int stk_lt_n_ct;
 	int stk_ht_n_ct;
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
+	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
 	bool ps_thd_update;
 	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/27 start*/
 	bool skin_near;
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/27 end*/
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 end*/
+	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/27 end*/
+	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 end*/
 	struct data_filter fir;
 	atomic_t firlength;
 	atomic_t recv_reg;
@@ -514,14 +514,12 @@ static void stk3x1x_proc_plat_data(struct stk3x1x_data *ps_data,
 		ps_data->ledctrl_reg &= 0x3F;
 	ps_data->wait_reg = plat_data->wait_reg;
 	if (ps_data->wait_reg < 2) {
-		pr_warn(
-		       "%s: wait_reg should be larger than 2, force to write 2\n",
-		       __func__);
+		pr_warn("%s: wait_reg should be larger than 2, force to write 2\n",
+			__func__);
 		ps_data->wait_reg = 2;
 	} else if (ps_data->wait_reg > 0xFF) {
-		pr_warn(
-		       "%s: wait_reg should be less than 0xFF, force to write 0xFF\n",
-		       __func__);
+		pr_warn("%s: wait_reg should be less than 0xFF, force to write 0xFF\n",
+			__func__);
 		ps_data->wait_reg = 0xFF;
 	}
 	//#ifndef STK_TUNE0
@@ -529,7 +527,7 @@ static void stk3x1x_proc_plat_data(struct stk3x1x_data *ps_data,
 		ps_data->ps_thd_h = plat_data->ps_thd_h;
 		ps_data->ps_thd_l = plat_data->ps_thd_l;
 	}
-//#endif
+	//#endif
 	ps_data->ps_high_thd_boot = plat_data->ps_thd_h;
 	ps_data->ps_low_thd_boot = plat_data->ps_thd_l;
 	w_reg = 0;
@@ -579,7 +577,7 @@ static int32_t stk3x1x_init_all_reg(struct stk3x1x_data *ps_data)
 	}
 	ps_data->psa = 0x0;
 	ps_data->psi = 0xFFFF;
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
+	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
 	ps_data->ps_thd_update = false;
 	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 end*/
 	stk3x1x_set_ps_thd_h(ps_data, ps_data->ps_thd_h);
@@ -652,8 +650,8 @@ static int32_t stk3x1x_check_pid(struct stk3x1x_data *ps_data)
 		return err;
 	value[2] = err;
 
-	pr_debug( "%s: PID=0x%x, RID=0x%x, 0x90=0x%x\n", __func__,
-	       value[0], value[1], value[2]);
+	pr_debug("%s: PID=0x%x, RID=0x%x, 0x90=0x%x\n", __func__, value[0],
+		 value[1], value[2]);
 	ps_data->pid = value[0];
 
 	if (value[0] == STK3311WV_PID)
@@ -677,20 +675,18 @@ static int32_t stk3x1x_check_pid(struct stk3x1x_data *ps_data)
 	otp25 = err;
 	if (otp25 & 0x80)
 		ps_data->p_wv_r_bd_with_co |= 0b001;
-	pr_debug( "%s: p_wv_r_bd_with_co = 0x%x\n", __func__,
-	       ps_data->p_wv_r_bd_with_co);
+	pr_debug("%s: p_wv_r_bd_with_co = 0x%x\n", __func__,
+		 ps_data->p_wv_r_bd_with_co);
 
 	if (otp25 & 0x40)
 		ps_data->p_1x_r_bd_with_co |= 0b001;
-	pr_debug( "%s: p_1x_r_bd_with_co = 0x%x\n", __func__,
-	       ps_data->p_1x_r_bd_with_co);
+	pr_debug("%s: p_1x_r_bd_with_co = 0x%x\n", __func__,
+		 ps_data->p_1x_r_bd_with_co);
 
-	pr_debug( "%s: p_19_r_bc = 0x%x\n", __func__,
-	       ps_data->p_19_r_bc);
+	pr_debug("%s: p_19_r_bc = 0x%x\n", __func__, ps_data->p_19_r_bc);
 
 	if (value[0] == 0) {
-		pr_err(
-		       "PID=0x0, please make sure the chip is stk3x1x!\n");
+		pr_err("PID=0x0, please make sure the chip is stk3x1x!\n");
 		return -2;
 	}
 
@@ -722,8 +718,7 @@ static int32_t stk3x1x_software_reset(struct stk3x1x_data *ps_data)
 	}
 	r = stk3x1x_i2c_smbus_read_byte_data(ps_data->client, STK_WAIT_REG);
 	if (w_reg != r) {
-		pr_err(
-		       "%s: software reset: read-back value is not the same\n",
+		pr_err("%s: software reset: read-back value is not the same\n",
 		       __func__);
 		return -1;
 	}
@@ -896,7 +891,7 @@ static int32_t stk3x1x_enable_ps(struct stk3x1x_data *ps_data, uint8_t enable,
 	/* Huaqin add for ZQL1650-1072 by zhuqiang at 2018/04/23 start*/
 	if (!enable)
 		ps_status_flag = 0;
-/* Huaqin add for ZQL1650-1072 by zhuqiang at 2018/04/23 end*/
+	/* Huaqin add for ZQL1650-1072 by zhuqiang at 2018/04/23 end*/
 	if (enable) {
 		ret = stk3x1x_device_ctl(ps_data, enable);
 		if (ret)
@@ -907,7 +902,7 @@ static int32_t stk3x1x_enable_ps(struct stk3x1x_data *ps_data, uint8_t enable,
 	if (curr_ps_enable == enable)
 		return 0;
 
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
+	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
 	if (ps_data->first_boot == true) {
 		ps_data->first_boot = false;
 	}
@@ -953,10 +948,10 @@ static int32_t stk3x1x_enable_ps(struct stk3x1x_data *ps_data, uint8_t enable,
 				return ret;
 			near_far_state = ret & STK_FLG_NF_MASK;
 			stk_ps_report(ps_data, near_far_state);
-			pr_debug( "%s: ps input event=%d, ps=%d\n",
-			       __func__, near_far_state, reading);
+			pr_debug("%s: ps input event=%d, ps=%d\n", __func__,
+				 near_far_state, reading);
 		}
-			enable_irq(ps_data->irq);
+		enable_irq(ps_data->irq);
 		ps_data->ps_enabled = true;
 
 		if (ps_data->boot_cali == 1 &&
@@ -965,13 +960,13 @@ static int32_t stk3x1x_enable_ps(struct stk3x1x_data *ps_data, uint8_t enable,
 			ps_data->ps_thd_l = ps_data->ps_low_thd_boot;
 		} else
 
-		pr_debug( "%s: HT=%d, LT=%d\n", __func__,
-		       ps_data->ps_thd_h, ps_data->ps_thd_l);
+			pr_debug("%s: HT=%d, LT=%d\n", __func__,
+				 ps_data->ps_thd_h, ps_data->ps_thd_l);
 	} else {
 		hrtimer_cancel(&ps_data->ps_tune0_timer);
 		cancel_work_sync(&ps_data->stk_ps_tune0_work);
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 end*/
-			disable_irq(ps_data->irq);
+		/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 end*/
+		disable_irq(ps_data->irq);
 		ps_data->ps_enabled = false;
 		ret = stk3x1x_device_ctl(ps_data, enable);
 		if (ret)
@@ -1117,8 +1112,7 @@ static int32_t stk3x1x_set_irs_it_slp(struct stk3x1x_data *ps_data,
 		*slp_time = 192;
 		break;
 	default:
-		pr_err("%s: unknown ALS IT=0x%x\n", __func__,
-		       irs_alsctrl);
+		pr_err("%s: unknown ALS IT=0x%x\n", __func__, irs_alsctrl);
 		ret = -EINVAL;
 		return ret;
 	}
@@ -1163,8 +1157,7 @@ static int32_t stk3x1x_get_ir_reading(struct stk3x1x_data *ps_data,
 	} while (retry < 10 && ((ret & STK_FLG_IR_RDY_MASK) == 0));
 
 	if (retry == 10) {
-		pr_err("%s: ir data is not ready for a long time\n",
-		       __func__);
+		pr_err("%s: ir data is not ready for a long time\n", __func__);
 		ret = -EINVAL;
 		goto irs_err_i2c_rw;
 	}
@@ -1248,7 +1241,7 @@ static ssize_t stk_als_enable_store(struct device *dev,
 		pr_err("%s, invalid value %d\n", __func__, *buf);
 		return -EINVAL;
 	}
-	pr_debug( "%s: Enable ALS : %d\n", __func__, en);
+	pr_debug("%s: Enable ALS : %d\n", __func__, en);
 	mutex_lock(&ps_data->io_lock);
 	stk3x1x_enable_als(ps_data, en);
 	mutex_unlock(&ps_data->io_lock);
@@ -1278,8 +1271,7 @@ static ssize_t stk_als_lux_store(struct device *dev,
 	int ret;
 	ret = kstrtoul(buf, 16, &value);
 	if (ret < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	stk_als_report(ps_data, value);
@@ -1307,8 +1299,7 @@ static ssize_t stk_als_transmittance_store(struct device *dev,
 	int ret;
 	ret = kstrtoul(buf, 10, &value);
 	if (ret < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	ps_data->als_transmittance = value;
@@ -1380,10 +1371,9 @@ static ssize_t stk_als_firlen_show(struct device *dev,
 	struct stk3x1x_data *ps_data = dev_get_drvdata(dev);
 	int len = atomic_read(&ps_data->firlength);
 
-	pr_debug( "%s: len = %2d, idx = %2d\n", __func__, len,
-	       ps_data->fir.idx);
-	pr_debug( "%s: sum = %5d, ave = %5d\n", __func__,
-	       ps_data->fir.sum, ps_data->fir.sum / len);
+	pr_debug("%s: len = %2d, idx = %2d\n", __func__, len, ps_data->fir.idx);
+	pr_debug("%s: sum = %5d, ave = %5d\n", __func__, ps_data->fir.sum,
+		 ps_data->fir.sum / len);
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", len);
 }
@@ -1397,14 +1387,12 @@ static ssize_t stk_als_firlen_store(struct device *dev,
 	struct stk3x1x_data *ps_data = dev_get_drvdata(dev);
 	ret = kstrtoull(buf, 10, &value);
 	if (ret < 0) {
-		pr_err("%s:kstrtoull failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoull failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 
 	if (value > MAX_FIR_LEN) {
-		pr_err("%s: firlen exceed maximum filter length\n",
-		       __func__);
+		pr_err("%s: firlen exceed maximum filter length\n", __func__);
 	} else if (value < 1) {
 		atomic_set(&ps_data->firlength, 1);
 		memset(&ps_data->fir, 0x00, sizeof(ps_data->fir));
@@ -1470,7 +1458,7 @@ static ssize_t stk_ps_enable_store(struct device *dev,
 		pr_err("%s, invalid value %d\n", __func__, *buf);
 		return -EINVAL;
 	}
-	pr_debug( "%s: Enable PS : %d\n", __func__, en);
+	pr_debug("%s: Enable PS : %d\n", __func__, en);
 	mutex_lock(&ps_data->io_lock);
 	stk3x1x_enable_ps(ps_data, en, 0);
 	mutex_unlock(&ps_data->io_lock);
@@ -1507,7 +1495,7 @@ static ssize_t stk_ps_enable_aso_store(struct device *dev,
 		pr_err("%s, invalid value %d\n", __func__, *buf);
 		return -EINVAL;
 	}
-	pr_debug( "%s: Enable PS ASO : %d\n", __func__, en);
+	pr_debug("%s: Enable PS ASO : %d\n", __func__, en);
 
 	ret = stk3x1x_i2c_smbus_read_byte_data(ps_data->client, STK_STATE_REG);
 	if (ret < 0) {
@@ -1558,13 +1546,11 @@ static ssize_t stk_ps_offset_store(struct device *dev,
 
 	ret = kstrtoul(buf, 10, &offset);
 	if (ret < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	if (offset > 65535) {
-		pr_err("%s: invalid value, offset=%ld\n", __func__,
-		       offset);
+		pr_err("%s: invalid value, offset=%ld\n", __func__, offset);
 		return -EINVAL;
 	}
 
@@ -1640,7 +1626,7 @@ static ssize_t stk_ps_distance_show(struct device *dev,
 		return ret;
 	dist = (ret & STK_FLG_NF_MASK) ? 1 : 0;
 	stk_ps_report(ps_data, dist);
-	pr_debug( "%s: ps input event=%d\n", __func__, dist);
+	pr_debug("%s: ps input event=%d\n", __func__, dist);
 	return scnprintf(buf, PAGE_SIZE, "%d\n", dist);
 }
 
@@ -1654,12 +1640,11 @@ static ssize_t stk_ps_distance_store(struct device *dev,
 
 	ret = kstrtoul(buf, 10, &value);
 	if (ret < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	stk_ps_report(ps_data, value);
-	pr_debug( "%s: ps input event=%d\n", __func__, (int)value);
+	pr_debug("%s: ps input event=%d\n", __func__, (int)value);
 
 	return size;
 }
@@ -1696,8 +1681,7 @@ static ssize_t stk_ps_code_thd_l_store(struct device *dev,
 	int ret;
 	ret = kstrtoul(buf, 10, &value);
 	if (ret < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	stk3x1x_set_ps_thd_l(ps_data, value);
@@ -1738,8 +1722,7 @@ static ssize_t stk_ps_code_thd_h_store(struct device *dev,
 	int ret;
 	ret = kstrtoul(buf, 10, &value);
 	if (ret < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 
@@ -1760,12 +1743,10 @@ static ssize_t stk_all_reg_show(struct device *dev,
 		ps_reg[cnt] = stk3x1x_i2c_smbus_read_byte_data(ps_data->client,
 							       (cnt));
 		if (ps_reg[cnt] < 0) {
-			pr_err("%s fail, ret=%d", __func__,
-			       ps_reg[cnt]);
+			pr_err("%s fail, ret=%d", __func__, ps_reg[cnt]);
 			return -EINVAL;
 		} else {
-			pr_debug( "reg[0x%2X]=0x%2X\n", cnt,
-			       ps_reg[cnt]);
+			pr_debug("reg[0x%2X]=0x%2X\n", cnt, ps_reg[cnt]);
 			len += scnprintf(buf + len, PAGE_SIZE - len,
 					 "[%2X]%2X,", cnt, ps_reg[cnt]);
 		}
@@ -1776,7 +1757,7 @@ static ssize_t stk_all_reg_show(struct device *dev,
 		pr_err("%s fail, ret=%d", __func__, ps_reg[cnt]);
 		return -EINVAL;
 	}
-	pr_debug( "reg[0x%x]=0x%2X\n", STK_PDT_ID_REG, ps_reg[cnt]);
+	pr_debug("reg[0x%x]=0x%2X\n", STK_PDT_ID_REG, ps_reg[cnt]);
 
 	cnt++;
 	ps_reg[cnt] = stk3x1x_i2c_smbus_read_byte_data(ps_data->client,
@@ -1785,7 +1766,7 @@ static ssize_t stk_all_reg_show(struct device *dev,
 		pr_err("%s fail, ret=%d", __func__, ps_reg[cnt]);
 		return -EINVAL;
 	}
-	pr_debug( "reg[0x%x]=0x%2X\n", STK_RSRVD_REG, ps_reg[cnt]);
+	pr_debug("reg[0x%x]=0x%2X\n", STK_RSRVD_REG, ps_reg[cnt]);
 
 	cnt++;
 	ps_reg[cnt] = stk3x1x_i2c_smbus_read_byte_data(ps_data->client, 0xE0);
@@ -1793,7 +1774,7 @@ static ssize_t stk_all_reg_show(struct device *dev,
 		pr_err("%s fail, ret=%d", __func__, ps_reg[cnt]);
 		return -EINVAL;
 	}
-	pr_debug( "reg[0xE0]=0x%2X\n", ps_reg[cnt]);
+	pr_debug("reg[0xE0]=0x%2X\n", ps_reg[cnt]);
 	len += scnprintf(buf + len, PAGE_SIZE - len,
 			 "[3E]%2X,[3F]%2X,[E0]%2X\n", ps_reg[cnt - 2],
 			 ps_reg[cnt - 1], ps_reg[cnt]);
@@ -1816,12 +1797,10 @@ static ssize_t stk_status_show(struct device *dev,
 		ps_reg[cnt] = stk3x1x_i2c_smbus_read_byte_data(ps_data->client,
 							       (cnt));
 		if (ps_reg[cnt] < 0) {
-			pr_err("%s fail, ret=%d", __func__,
-			       ps_reg[cnt]);
+			pr_err("%s fail, ret=%d", __func__, ps_reg[cnt]);
 			return -EINVAL;
 		} else {
-			pr_debug( "reg[0x%2X]=0x%2X\n", cnt,
-			       ps_reg[cnt]);
+			pr_debug("reg[0x%2X]=0x%2X\n", cnt, ps_reg[cnt]);
 		}
 	}
 	ps_reg[cnt] = stk3x1x_i2c_smbus_read_byte_data(ps_data->client,
@@ -1830,7 +1809,7 @@ static ssize_t stk_status_show(struct device *dev,
 		pr_err("%s fail, ret=%d", __func__, ps_reg[cnt]);
 		return -EINVAL;
 	}
-	pr_debug( "reg[0x%x]=0x%2X\n", STK_PDT_ID_REG, ps_reg[cnt]);
+	pr_debug("reg[0x%x]=0x%2X\n", STK_PDT_ID_REG, ps_reg[cnt]);
 	cnt++;
 	ps_reg[cnt] = stk3x1x_i2c_smbus_read_byte_data(ps_data->client,
 						       STK_RSRVD_REG);
@@ -1838,7 +1817,7 @@ static ssize_t stk_status_show(struct device *dev,
 		pr_err("%s fail, ret=%d", __func__, ps_reg[cnt]);
 		return -EINVAL;
 	}
-	pr_debug( "reg[0x%x]=0x%2X\n", STK_RSRVD_REG, ps_reg[cnt]);
+	pr_debug("reg[0x%x]=0x%2X\n", STK_RSRVD_REG, ps_reg[cnt]);
 
 	return scnprintf(
 		buf, PAGE_SIZE,
@@ -1867,8 +1846,7 @@ static ssize_t stk_recv_store(struct device *dev, struct device_attribute *attr,
 	struct stk3x1x_data *ps_data = dev_get_drvdata(dev);
 
 	if ((ret = kstrtoul(buf, 16, &value)) < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	recv_data = stk3x1x_i2c_smbus_read_byte_data(ps_data->client, value);
@@ -1922,9 +1900,9 @@ static ssize_t stk_ps_cali_show(struct device *dev,
 	word_data += ((value[0] << 8) | value[1]);
 
 	pr_debug("%s: psi_set=%d, psa=%d,psi=%d, word_data=%d\n", __func__,
-	       ps_data->psi_set, ps_data->psa, ps_data->psi, word_data);
+		 ps_data->psi_set, ps_data->psa, ps_data->psi, word_data);
 	pr_debug("%s: boot HT=%d, LT=%d\n", __func__, ps_data->ps_high_thd_boot,
-	       ps_data->ps_low_thd_boot);
+		 ps_data->ps_low_thd_boot);
 	return 0;
 }
 
@@ -1937,8 +1915,7 @@ static ssize_t stk_ps_maxdiff_store(struct device *dev,
 	int ret;
 
 	if ((ret = kstrtoul(buf, 10, &value)) < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	ps_data->stk_max_min_diff = (int)value;
@@ -1961,8 +1938,7 @@ static ssize_t stk_ps_ltnct_store(struct device *dev,
 	int ret;
 
 	if ((ret = kstrtoul(buf, 10, &value)) < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	ps_data->stk_lt_n_ct = (int)value;
@@ -1985,8 +1961,7 @@ static ssize_t stk_ps_htnct_store(struct device *dev,
 	int ret;
 
 	if ((ret = kstrtoul(buf, 10, &value)) < 0) {
-		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__,
-		       ret);
+		pr_err("%s:kstrtoul failed, ret=0x%x\n", __func__, ret);
 		return ret;
 	}
 	ps_data->stk_ht_n_ct = (int)value;
@@ -2016,14 +1991,12 @@ static struct device_attribute als_ir_code_attribute =
 static struct device_attribute als_firlen_attribute =
 	__ATTR(firlen, 0664, stk_als_firlen_show, stk_als_firlen_store);
 
-static struct attribute *stk_als_attrs[] = { &als_enable_attribute.attr,
-					     &als_lux_attribute.attr,
-					     &als_code_attribute.attr,
-					     &als_transmittance_attribute.attr,
-					     &als_poll_delay_attribute.attr,
-					     &als_ir_code_attribute.attr,
-					     &als_firlen_attribute.attr,
-					     NULL };
+static struct attribute *stk_als_attrs[] = {
+	&als_enable_attribute.attr,	&als_lux_attribute.attr,
+	&als_code_attribute.attr,	&als_transmittance_attribute.attr,
+	&als_poll_delay_attribute.attr, &als_ir_code_attribute.attr,
+	&als_firlen_attribute.attr,	NULL
+};
 
 static struct attribute_group stk_als_attribute_group = {
 	.attrs = stk_als_attrs,
@@ -2109,14 +2082,13 @@ static int stk_ps_val(struct stk3x1x_data *ps_data)
 	else if (mode == 0x33)
 		lii = 800;
 	else {
-		pr_err("%s: unsupported PS_IT(0x%x)\n", __func__,
-		       mode);
+		pr_err("%s: unsupported PS_IT(0x%x)\n", __func__, mode);
 		return -1;
 	}
 
 	if (word_data > lii) {
-		pr_debug( "%s: word_data=%d, lii=%d\n", __func__,
-		       word_data, lii);
+		pr_debug("%s: word_data=%d, lii=%d\n", __func__, word_data,
+			 lii);
 		return 0xFFFF;
 	}
 	return 0;
@@ -2142,7 +2114,7 @@ static int stk_ps_tune_zero_final(struct stk3x1x_data *ps_data)
 	}
 
 	if (ps_data->data_count == -1) {
-		pr_debug( "%s: exceed limit\n", __func__);
+		pr_debug("%s: exceed limit\n", __func__);
 		hrtimer_cancel(&ps_data->ps_tune0_timer);
 		return 0;
 	}
@@ -2161,8 +2133,8 @@ static int stk_ps_tune_zero_final(struct stk3x1x_data *ps_data)
 	stk3x1x_set_ps_thd_h(ps_data, ps_data->ps_thd_h);
 	stk3x1x_set_ps_thd_l(ps_data, ps_data->ps_thd_l);
 	ps_data->boot_cali = 1;
-	pr_debug( "%s: set HT=%d,LT=%d\n", __func__, ps_data->ps_thd_h,
-	       ps_data->ps_thd_l);
+	pr_debug("%s: set HT=%d,LT=%d\n", __func__, ps_data->ps_thd_h,
+		 ps_data->ps_thd_l);
 	hrtimer_cancel(&ps_data->ps_tune0_timer);
 	return 0;
 }
@@ -2180,8 +2152,7 @@ static int32_t stk_tune_zero_get_ps_data(struct stk3x1x_data *ps_data)
 	}
 
 	ps_adc = stk3x1x_get_ps_reading(ps_data);
-	pr_debug( "%s: ps_adc #%d=%d\n", __func__, ps_data->data_count,
-	       ps_adc);
+	pr_debug("%s: ps_adc #%d=%d\n", __func__, ps_data->data_count, ps_adc);
 	if (ps_adc < 0)
 		return ps_adc;
 
@@ -2232,11 +2203,10 @@ static int stk_ps_tune_zero_func_fae(struct stk3x1x_data *ps_data)
 	int32_t word_data;
 	int ret, diff;
 	unsigned char value[2];
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
+	/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
 	uint16_t ct_value = 0;
 
-	if (!(ps_data->ps_enabled))
-	{
+	if (!(ps_data->ps_enabled)) {
 		return 0;
 	}
 
@@ -2246,8 +2216,7 @@ static int stk_ps_tune_zero_func_fae(struct stk3x1x_data *ps_data)
 			ret = stk3x1x_i2c_read_data(ps_data->client, 0x11, 2,
 						    &value[0]);
 			if (ret < 0) {
-				pr_err("%s fail, err=0x%x", __func__,
-				       ret);
+				pr_err("%s fail, err=0x%x", __func__, ret);
 				return ret;
 			}
 			word_data = (value[0] << 8) | value[1];
@@ -2273,13 +2242,13 @@ static int stk_ps_tune_zero_func_fae(struct stk3x1x_data *ps_data)
 					stk3x1x_set_ps_thd_l(ps_data,
 							     ps_data->ps_thd_l);
 					pr_debug(
-					       "%s: CTTRACKING set HT=%d, LT=%d\n",
-					       __func__, ps_data->ps_thd_h,
-					       ps_data->ps_thd_l);
+						"%s: CTTRACKING set HT=%d, LT=%d\n",
+						__func__, ps_data->ps_thd_h,
+						ps_data->ps_thd_l);
 					ps_data->psi = word_data;
 					pr_debug(
-					       "%s: CTTRACKING update psi=%d\n",
-					       __func__, ps_data->psi);
+						"%s: CTTRACKING update psi=%d\n",
+						__func__, ps_data->psi);
 					if ((ps_data->ps_thd_h + 100) <
 					    (ps_data->ps_high_thd_boot)) {
 						ps_data->ps_high_thd_boot =
@@ -2292,10 +2261,10 @@ static int stk_ps_tune_zero_func_fae(struct stk3x1x_data *ps_data)
 							STK_H_LT;
 						ps_data->boot_cali = 1;
 						pr_debug(
-						       "%s: update boot HT=%d, LT=%d\n",
-						       __func__,
-						       ps_data->ps_high_thd_boot,
-						       ps_data->ps_low_thd_boot);
+							"%s: update boot HT=%d, LT=%d\n",
+							__func__,
+							ps_data->ps_high_thd_boot,
+							ps_data->ps_low_thd_boot);
 					}
 				}
 			}
@@ -2330,13 +2299,13 @@ static int stk_ps_tune_zero_func_fae(struct stk3x1x_data *ps_data)
 
 		if (word_data > ps_data->psa) {
 			ps_data->psa = word_data;
-			pr_debug( "%s: update psa: psa=%d,psi=%d\n",
-			       __func__, ps_data->psa, ps_data->psi);
+			pr_debug("%s: update psa: psa=%d,psi=%d\n", __func__,
+				 ps_data->psa, ps_data->psi);
 		}
 		if (word_data < ps_data->psi) {
 			ps_data->psi = word_data;
-			pr_debug( "%s: update psi: psa=%d,psi=%d\n",
-			       __func__, ps_data->psa, ps_data->psi);
+			pr_debug("%s: update psi: psa=%d,psi=%d\n", __func__,
+				 ps_data->psa, ps_data->psi);
 		}
 		/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/27 start*/
 		ret = stk3x1x_get_offset(ps_data, word_data);
@@ -2350,29 +2319,29 @@ static int stk_ps_tune_zero_func_fae(struct stk3x1x_data *ps_data)
 		    (ps_data->ps_thd_h != 0)) {
 			//	ps_data->ps_thd_h = ps_data->ps_thd_h;
 			//	ps_data->ps_thd_l = ps_data->ps_thd_l;
-			pr_debug( "%s: no update thd, HT=%d, LT=%d\n",
-			       __func__, ps_data->ps_thd_h, ps_data->ps_thd_l);
+			pr_debug("%s: no update thd, HT=%d, LT=%d\n", __func__,
+				 ps_data->ps_thd_h, ps_data->ps_thd_l);
 		} else {
 			ps_data->ps_thd_h = ps_data->psi + ps_data->stk_ht_n_ct;
 			ps_data->ps_thd_l = ps_data->psi + ps_data->stk_lt_n_ct;
-			pr_debug( "%s: update thd, HT=%d, LT=%d\n",
-			       __func__, ps_data->ps_thd_h, ps_data->ps_thd_l);
+			pr_debug("%s: update thd, HT=%d, LT=%d\n", __func__,
+				 ps_data->ps_thd_h, ps_data->ps_thd_l);
 		}
 
-/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
+		/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 start*/
 		if (ps_data->ps_thd_h > (ps_data->ps_high_thd_boot)) {
 			ps_data->ps_high_thd_boot = ps_data->ps_thd_h;
 			ps_data->ps_low_thd_boot = ps_data->ps_thd_l;
-			pr_debug( "%s: update boot HT=%d, LT=%d\n",
-			       __func__, ps_data->ps_high_thd_boot,
-			       ps_data->ps_low_thd_boot);
+			pr_debug("%s: update boot HT=%d, LT=%d\n", __func__,
+				 ps_data->ps_high_thd_boot,
+				 ps_data->ps_low_thd_boot);
 		}
 		/*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 end*/
 		stk3x1x_set_ps_thd_h(ps_data, ps_data->ps_thd_h);
 		stk3x1x_set_ps_thd_l(ps_data, ps_data->ps_thd_l);
 
-		pr_debug("%s: FAE tune0 psa-psi(%d) > STK_DIFF found\n", __func__,
-		       diff);
+		pr_debug("%s: FAE tune0 psa-psi(%d) > STK_DIFF found\n",
+			 __func__, diff);
 		hrtimer_cancel(&ps_data->ps_tune0_timer);
 	}
 
@@ -2430,7 +2399,6 @@ static void stk_als_poll_work_func(struct work_struct *work)
 	if (abs(ps_data->als_lux_last - reading_lux) >= STK_ALS_CHANGE_THD) {
 		stk_als_report(ps_data, reading_lux);
 	}
-
 }
 
 /*Huaqin modify for psensor near/far threshold by chenyijun5 at 2018/02/11 end*/
@@ -2449,8 +2417,8 @@ static void stk_ps_int_handle(struct stk3x1x_data *ps_data, uint32_t ps_reading,
 	else
 		ps_status_flag = 0;
 	stk_ps_report(ps_data, nf_state);
-	pr_debug( "%s: ps input event=%d, ps code=%d\n", __func__,
-	       nf_state, ps_reading);
+	pr_debug("%s: ps input event=%d, ps code=%d\n", __func__, nf_state,
+		 ps_reading);
 }
 /* Huaqin add ZQL1650-1072 by zhuqiang at 2018/04/23 end*/
 
@@ -2494,9 +2462,9 @@ static irqreturn_t stk_irq_thread(int irq, void *data)
 	int32_t org_flag_reg;
 	struct stk3x1x_data *ps_data = data;
 	int32_t reading;
-/*Huaqin add for ps INT mode by chenyijun5 at 2018/03/29 start*/
+	/*Huaqin add for ps INT mode by chenyijun5 at 2018/03/29 start*/
 	int err;
-/*Huaqin add for ps INT mode by chenyijun5 at 2018/03/29 end*/
+	/*Huaqin add for ps INT mode by chenyijun5 at 2018/03/29 end*/
 	/* mode 0x01 or 0x04 */
 	org_flag_reg = stk3x1x_get_flag(ps_data);
 	if (org_flag_reg < 0)
@@ -2519,7 +2487,7 @@ static irqreturn_t stk_irq_thread(int irq, void *data)
 
 		near_far_state = (org_flag_reg & STK_FLG_NF_MASK) ? 1 : 0;
 
-/*Huaqin add for ps INT mode by chenyijun5 at 2018/03/29 start*/
+		/*Huaqin add for ps INT mode by chenyijun5 at 2018/03/29 start*/
 		if (near_far_state == 0) {
 			if ((reading > (ps_data->psi + STK_H_PS)) &&
 			    ps_data->skin_near) {
@@ -2527,24 +2495,20 @@ static irqreturn_t stk_irq_thread(int irq, void *data)
 				ps_data->ps_thd_l = ps_data->psi + STK_H_LT;
 				if ((err = stk3x1x_set_ps_thd_h(
 					     ps_data, ps_data->ps_thd_h))) {
-					pr_err(
-					       "write high thd error: %d\n",
+					pr_err("write high thd error: %d\n",
 					       err);
 				}
 				if ((err = stk3x1x_set_ps_thd_l(
 					     ps_data, ps_data->ps_thd_l))) {
-					pr_err(
-					       "write high thd error: %d\n",
+					pr_err("write high thd error: %d\n",
 					       err);
 				}
 				ps_data->ps_thd_update = true;
 				ps_data->skin_near = false;
-				pr_debug(
-				       "%s:ps update ps = 0x%x, psi = 0x%x\n",
-				       __FUNCTION__, reading, ps_data->psi);
-				pr_debug( "%s: update HT=%d, LT=%d\n",
-				       __func__, ps_data->ps_thd_h,
-				       ps_data->ps_thd_l);
+				pr_debug("%s:ps update ps = 0x%x, psi = 0x%x\n",
+					 __FUNCTION__, reading, ps_data->psi);
+				pr_debug("%s: update HT=%d, LT=%d\n", __func__,
+					 ps_data->ps_thd_h, ps_data->ps_thd_l);
 			}
 		} else {
 			ps_data->skin_near = true;
@@ -2559,21 +2523,18 @@ static irqreturn_t stk_irq_thread(int irq, void *data)
 					if ((err = stk3x1x_set_ps_thd_h(
 						     ps_data,
 						     ps_data->ps_thd_h))) {
-						pr_err(
-						       "write high thd error: %d\n",
+						pr_err("write high thd error: %d\n",
 						       err);
 					}
 					if ((err = stk3x1x_set_ps_thd_l(
 						     ps_data,
 						     ps_data->ps_thd_l))) {
-						pr_err(
-						       "write low thd error: %d\n",
+						pr_err("write low thd error: %d\n",
 						       err);
 					}
-					pr_debug(
-					       "%s: Set HT=%d, LT=%d\n",
-					       __func__, ps_data->ps_thd_h,
-					       ps_data->ps_thd_l);
+					pr_debug("%s: Set HT=%d, LT=%d\n",
+						 __func__, ps_data->ps_thd_h,
+						 ps_data->ps_thd_l);
 				}
 				ps_data->ps_thd_update = false;
 			}
@@ -2613,9 +2574,8 @@ static void stk3x1x_als_set_poll_delay(struct stk3x1x_data *ps_data)
 		ps_data->als_poll_delay = ns_to_ktime(880 * NSEC_PER_MSEC);
 	} else {
 		ps_data->als_poll_delay = ns_to_ktime(110 * NSEC_PER_MSEC);
-		pr_debug(
-		       "%s: unknown ALS_IT=%d, set als_poll_delay=110ms\n",
-		       __func__, als_it);
+		pr_debug("%s: unknown ALS_IT=%d, set als_poll_delay=110ms\n",
+			 __func__, als_it);
 	}
 }
 
@@ -2682,11 +2642,10 @@ static int stk3x1x_suspend(struct device *dev)
 	struct stk3x1x_data *ps_data = dev_get_drvdata(dev);
 	int err;
 
-	
-	pr_debug( "%s\n", __func__);
+	pr_debug("%s\n", __func__);
 	mutex_lock(&ps_data->io_lock);
 	if (ps_data->als_enabled) {
-		pr_debug( "%s: Enable ALS : 0\n", __func__);
+		pr_debug("%s: Enable ALS : 0\n", __func__);
 		stk3x1x_enable_als(ps_data, 0);
 		ps_data->re_enable_als = true;
 	}
@@ -2694,12 +2653,10 @@ static int stk3x1x_suspend(struct device *dev)
 		if (device_may_wakeup(dev)) {
 			err = enable_irq_wake(ps_data->irq);
 			if (err)
-				pr_warn(
-				       "%s: set_irq_wake(%d) failed, err=(%d)\n",
-				       __func__, ps_data->irq, err);
+				pr_warn("%s: set_irq_wake(%d) failed, err=(%d)\n",
+					__func__, ps_data->irq, err);
 		} else {
-			pr_err("%s: not support wakeup source\n",
-			       __func__);
+			pr_err("%s: not support wakeup source\n", __func__);
 		}
 	}
 	mutex_unlock(&ps_data->io_lock);
@@ -2710,11 +2667,11 @@ static int stk3x1x_resume(struct device *dev)
 {
 	struct stk3x1x_data *ps_data = dev_get_drvdata(dev);
 	int err;
-	
-	pr_debug( "%s\n", __func__);
+
+	pr_debug("%s\n", __func__);
 	mutex_lock(&ps_data->io_lock);
 	if (ps_data->re_enable_als) {
-		pr_debug( "%s: Enable ALS : 1\n", __func__);
+		pr_debug("%s: Enable ALS : 1\n", __func__);
 		stk3x1x_enable_als(ps_data, 1);
 		ps_data->re_enable_als = false;
 	}
@@ -2723,9 +2680,8 @@ static int stk3x1x_resume(struct device *dev)
 		if (device_may_wakeup(dev)) {
 			err = disable_irq_wake(ps_data->irq);
 			if (err)
-				pr_warn(
-				       "%s: disable_irq_wake(%d) failed, err=(%d)\n",
-				       __func__, ps_data->irq, err);
+				pr_warn("%s: disable_irq_wake(%d) failed, err=(%d)\n",
+					__func__, ps_data->irq, err);
 		}
 	}
 	mutex_unlock(&ps_data->io_lock);
@@ -2759,7 +2715,7 @@ static int stk3x1x_power_ctl(struct stk3x1x_data *data, bool on)
 			return ret;
 		}
 		data->power_enabled = on;
-		pr_debug( "%s: disable stk3x1x power", __func__);
+		pr_debug("%s: disable stk3x1x power", __func__);
 		dev_dbg(&data->client->dev, "stk3x1x_power_ctl on=%d\n", on);
 	} else if (on && !data->power_enabled) {
 		ret = regulator_enable(data->vdd);
@@ -2777,7 +2733,7 @@ static int stk3x1x_power_ctl(struct stk3x1x_data *data, bool on)
 			return ret;
 		}
 		data->power_enabled = on;
-		pr_debug( "%s: enable stk3x1x power", __func__);
+		pr_debug("%s: enable stk3x1x power", __func__);
 		dev_dbg(&data->client->dev, "stk3x1x_power_ctl on=%d\n", on);
 	} else {
 		dev_warn(&data->client->dev, "Power on=%d. enabled=%d\n", on,
@@ -2870,14 +2826,14 @@ static int stk3x1x_parse_dt(struct device *dev,
 		return pdata->int_pin;
 	}
 
-#define STK_READ_PROP(prop, field)					\
-	do {								\
-		ret = of_property_read_u32(np, prop, &val);		\
-		if (ret) {						\
-			dev_err(dev, "missing %s\n", prop);		\
-			return ret;					\
-		}							\
-		pdata->field = val;					\
+#define STK_READ_PROP(prop, field)                                             \
+	do {                                                                   \
+		ret = of_property_read_u32(np, prop, &val);                    \
+		if (ret) {                                                     \
+			dev_err(dev, "missing %s\n", prop);                    \
+			return ret;                                            \
+		}                                                              \
+		pdata->field = val;                                            \
 	} while (0)
 
 	STK_READ_PROP("stk,transmittance", transmittance);
@@ -2904,7 +2860,8 @@ static int stk3x1x_init_wq(struct stk3x1x_data *ps_data)
 	if (!ps_data->stk_als_wq)
 		return -ENOMEM;
 
-	ps_data->stk_ps_tune0_wq = alloc_ordered_workqueue("stk_ps_tune0_wq", 0);
+	ps_data->stk_ps_tune0_wq =
+		alloc_ordered_workqueue("stk_ps_tune0_wq", 0);
 	if (!ps_data->stk_ps_tune0_wq) {
 		destroy_workqueue(ps_data->stk_als_wq);
 		return -ENOMEM;
@@ -3104,15 +3061,12 @@ static int stk3x1x_remove(struct i2c_client *client)
 	return 0;
 }
 
-static const struct i2c_device_id stk_ps_id[] = {
-	{ "stk_ps", 0 },
-	{ }
-};
+static const struct i2c_device_id stk_ps_id[] = { { "stk_ps", 0 }, {} };
 MODULE_DEVICE_TABLE(i2c, stk_ps_id);
 
 static const struct of_device_id stk_match_table[] = {
 	{ .compatible = "stk,stk3x1x" },
-	{ }
+	{}
 };
 MODULE_DEVICE_TABLE(of, stk_match_table);
 
