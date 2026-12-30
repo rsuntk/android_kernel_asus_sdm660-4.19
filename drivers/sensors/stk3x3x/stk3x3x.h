@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  *
  * $Id: stk3x3x.h
@@ -12,8 +11,6 @@
  */
 #ifndef __STK3X3X_H__
 #define __STK3X3X_H__
-
-#include <linux/types.h>
 
 /* platform data */
 struct stk3x3x_platform_data {
