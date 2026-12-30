@@ -3921,8 +3921,14 @@ static int dvb_dmxdev_add_pid(struct dmxdev *dmxdev,
 	feed->cipher_ops.operations_count = 0;
 	feed->idx_params.enable = 0;
 
-	if (filter->state >= DMXDEV_STATE_GO)
+	if (filter->state >= DMXDEV_STATE_GO) {
 		ret = dvb_dmxdev_start_feed(dmxdev, filter, feed);
+		if (ret < 0) {
+			list_del(&feed->next);
+			kfree(feed);
+			return ret;
+		}
+	}
 
 	if (!ret)
 		list_add(&feed->next, &filter->feed.ts);

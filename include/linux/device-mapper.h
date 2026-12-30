@@ -321,6 +321,11 @@ struct dm_target {
 	 * device(s) can be exposed via the device-mapper device.
 	 */
 	bool may_passthrough_inline_crypto:1;
+
+	/*
+	 * Set if this target requires stable data during writeback.
+	 */
+	bool needs_stable_writes:1;
 };
 
 /* Each target can link one of these into the table */

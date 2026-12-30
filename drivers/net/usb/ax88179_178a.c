@@ -1085,6 +1085,23 @@ static void ax88179_rx_fixup
 		le32_to_cpus(&pkt_hdr);
 		pkt_len = (pkt_hdr >> 16) & 0x1FFF;
 
+		/* Skip dummy header used for alignment */
+		if (pkt_len == 0)
+			continue;
+
+		/* Packet data must not overlap the metadata array */
+		if (((pkt_len + 7) & 0xFFF8) >
+		    (u8 *)desc->head + hdr_off - rx_data) {
+			stats->rx_length_errors++;
+			break;
+		}
+
+		/* Runt packet */
+		if (pkt_len < ETH_HLEN) {
+			stats->rx_length_errors++;
+			goto find_next_rx;
+		}
+
 		if (pkt_hdr & AX_RXHDR_CRC_ERR) {
 			stats->rx_crc_errors++;
 			goto find_next_rx;
